@@ -1,0 +1,130 @@
+<body class="playing">
+<header><div>
+  <div class="row"><svg class="emblem" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 9V2h7m10 0h7v7m0 10v7h-7M9 26H2v-7"/><path d="m7 14 7-7 7 7-7 7Z"/><circle cx="14" cy="14" r="1" fill="currentColor"/></svg>
+  <h1 id="productName"><span>TACLINK</span><small>战术数据链</small></h1></div>
+  <nav class="tm-tabs" aria-label="主要功能">
+    <button id="reportTab" aria-pressed="true">截图报点</button>
+    <button id="teamTab" aria-pressed="false">队友位置 <span id="teamTag">关</span></button>
+  </nav>
+  <div class="roomId"><span class="dot"></span><span id="roomTitle">演练房</span><button id="roomBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3.5"/><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 4 5v1"/></svg>房间</button><button id="saveSetup" title="保存到本机，不保存房间、截图目录和任何启用状态" hidden>保存设置</button><button id="backToGame" class="primary">纯净显示 <kbd id="panelKey">F2</kbd></button></div>
+</div></header>
+<div id="savedInfo" role="status" hidden></div>
+<main id="reportRoot">
+<div id="liveControls" hidden>
+  <div><h2 id="liveHeading">本机演练</h2><div id="liveExplanation">进房不会触发截图。对局报点和队友位置可以分别开启。</div><p id="liveResult" role="status"></p></div>
+  <div class="cluster"><button id="practice">本机演练</button><button id="localTrial" hidden>本机试报</button><button id="liveToggle" class="primary">创建或加入房间</button></div>
+</div>
+<div class="layout">
+  <div class="panel board">
+    <div class="titlebar"><h2 id="shotTitle">报点演练</h2><span class="faint" id="shotMode"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a12 12 0 0 1 4-2m4 0a12 12 0 0 1 8 2M2 7a17 17 0 0 1 3-2m4-1a17 17 0 0 1 13 3M9 16a6 6 0 0 1 6 0M2 2l20 20"/><circle cx="12" cy="20" r=".6"/></svg>离线模拟 · 不截桌面，不开麦</span></div>
+    <div class="scene" id="scene">
+      <div class="waitingShade" id="emptyReport" hidden><svg viewBox="0 0 84 84" aria-hidden="true"><path d="M12 31V12h19m22 0h19v19m0 22v19H53M31 72H12V53"/><circle cx="42" cy="42" r="9"/><path d="M42 23v9m0 20v9M23 42h9m20 0h9"/></svg><h3 id="waitingTitle">尚未加入房间</h3><p id="waitingHint">可先用本机演练熟悉按键</p></div>
+      <canvas id="live" width="784" height="442" aria-label="自绘厂房，点击画面可移动视线中心"></canvas>
+      <svg id="aim" viewBox="0 0 30 30" aria-hidden="true"><path d="M2 15h8m10 0h8M15 2v8m0 10v8"/><circle cx="15" cy="15" r="1" fill="currentColor"/></svg>
+      <button id="popup" data-corner="br" aria-label="放大报点图" aria-expanded="false">
+        <span class="shot"><canvas id="shotCanvas" width="784" height="442"></canvas><span class="box" id="redBox"></span><span class="eye"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></span></span>
+        <span class="stamp"><b id="author"></b><span id="age"></span></span>
+      </button>
+      <div id="mainShot" hidden><span class="box"></span><span id="mainCaption"></span></div>
+      <span id="liveHelp">点画面调整视角，按 F8 报点</span>
+      <span role="status" id="flash" hidden></span>
+      <button class="primary" id="newTip" hidden>新报点</button>
+    </div>
+    <div class="shortcuts split">
+      <div class="cluster">
+        <button class="primary" id="fire"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5"/><circle cx="12" cy="12" r="4"/></svg>截图报点 <kbd id="fireKey">F8</kbd></button>
+        <button id="incoming">模拟收图 <kbd id="incomingKey">F3</kbd></button>
+        <button id="undo" disabled>撤回</button>
+      </div>
+      <span id="feedback" role="status">示例画面</span>
+    </div>
+    <div class="historybar">
+      <div class="split">
+        <div class="row"><h2>报点记录</h2><span id="total" class="faint"></span></div>
+        <div class="cluster">
+          <button id="older" aria-label="上一张">← 上一张</button>
+          <button id="newer" aria-label="下一张">下一张 →</button>
+          <button id="latest">↑ 最新</button>
+          <button id="hide">↓ 隐藏</button>
+        </div>
+      </div>
+      <div id="history" aria-label="最近报点缩略图"></div>
+    </div>
+  </div>
+  <aside class="panel side" aria-label="演练设置">
+    <div class="titlebar"><h2>报点设置</h2><button class="ghost" id="defaults">恢复默认</button></div>
+    <section>
+      <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="10" width="8" height="7" rx="1"/></svg>显示框</h3>
+      <div class="labelrow"><label for="opacity">图片不透明度</label><input id="opacity" type="range" min="15" max="100" step="5" value="85"><output for="opacity" id="opacityVal"></output></div>
+      <div class="labelrow"><label for="size">窗口宽度</label><input id="size" type="range" min="16" max="46" step="1" value="25"><output for="size" id="sizeVal"></output></div>
+      <div class="labelrow"><label for="frame">红框大小</label><input id="frame" type="range" min="7" max="28" value="15"><output for="frame" id="frameVal"></output></div>
+      <div class="labelrow place-row"><label for="position">显示位置</label><select id="position"><option value="br">右下角</option><option value="bl">左下角</option><option value="tr">右上角</option><option value="tl">左上角</option><option value="free">自定义</option></select><button id="moveBox">拖动定位</button></div>
+      <div class="labelrow"><label for="duration">自动收起</label><select id="duration"><option value="0">常驻</option><option value="3">3 秒</option><option value="5">5 秒</option><option value="8">8 秒</option></select><span id="offsetSummary" class="faint"></span></div>
+      <div class="labelrow"><label for="timeMode">截图时间</label><select id="timeMode"><option value="always">始终显示秒数</option><option value="peek">仅放大时显示</option><option value="off">隐藏</option></select></div>
+      <small id="liveArea"></small>
+      <small>纯净显示只留图片、红框和可选秒数。按住 <kbd id="peekKey">F4</kbd> 放大。图龄超过 8 秒或回看时，红框变为虚线。</small>
+    </section>
+    <section>
+      <div class="split"><h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="5" width="21" height="14" rx="2"/><path d="M5 9h.2m3.2 0h.1m3.4 0h.2m3.2 0h.1m3.4 0h.2M5 12h.2m3.2 0h.1m3.4 0h.2m3.2 0h.1m3.4 0h.2M8 15.5h8"/></svg>自定义按键</h3></div>
+      <div class="keylist" id="keys"></div><div id="keyInfo" role="status">点击功能后按新键，Esc 取消。仅本页生效。</div>
+    </section>
+    <section>
+      <div class="split"><h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-9v14m5-17v20m5-16v12m4-9v6"/></svg>语音触发 <span id="speechLabel" class="muted">模拟</span></h3><label class="switch" id="voiceSim"><input id="voiceOn" type="checkbox" checked>启用</label></div>
+      <div id="voiceBox">
+        <label class="field">触发词，用逗号分隔<input type="text" id="phrases" maxlength="80" value="报点，看这里" spellcheck="false" autocomplete="off"></label>
+        <div id="simRewind" class="labelrow"><label for="rewind">取帧提前量</label><input type="range" id="rewind" min="0" max="600" step="50" value="200"><output id="rewindVal" for="rewind">200 ms</output></div>
+        <div id="simTry" class="tryVoice"><input type="text" aria-label="模拟识别到的口令" id="said" placeholder="输入识别结果" value="报点" maxlength="80" autocomplete="off"><button id="voiceTry">试口令</button></div>
+      </div>
+      <div id="speechCtrl" hidden>
+        <label for="micInput">我的麦克风</label>
+        <div class="mic-source"><select id="micInput" aria-describedby="micHint"><option value="">请选择本机麦克风</option></select><button id="micRefresh" type="button">刷新</button></div>
+        <small id="micHint">只接收所选实体麦克风，不采集系统播放或队友语音流。</small>
+        <div class="labelrow"><label for="speechConfidence">识别阈值</label><input type="range" id="speechConfidence" min="50" max="95" step="5" value="75"><output id="speechValue">75%</output></div>
+        <button id="micToggle">开启麦克风和口令报点</button>
+        <small>Windows 本地识别，不上传音频。设备断开后停止识别。使用耳机可以减少外放误触。</small>
+      </div>
+      <div id="voiceResult" role="status">模拟整句匹配，连续命中 1 秒内只发一次。</div>
+    </section>
+  </aside>
+</div>
+<footer><span id="reportMemo">演练画面仅在本机暂存 20 张。实时功能需单独开启。</span><span id="matesMemo">按住 <kbd id="matesKey">F6</kbd> 查看队友位置，松开收起</span><button class="ghost" id="showGuide" hidden>使用说明与许可 · LONGXB</button></footer>
+<dialog id="guide" aria-labelledby="guideHeading">
+ <div class="titlebar"><h2 id="guideHeading">战术数据链 TACLINK <small>v1.2.1 · LONGXB</small></h2><button class="ghost" id="guideClose" aria-label="关闭">×</button></div>
+ <div class="dialogMain"><div class="seg" id="guideTabs"><button id="guideHelp" aria-pressed="true">使用说明</button><button id="guideLicenses" aria-pressed="false">第三方许可</button></div><div id="guideText" tabindex="0"></div></div>
+</dialog>
+</main>
+<dialog id="rooms" aria-labelledby="roomHead">
+  <div class="titlebar"><h2 id="roomHead">小队房间</h2><button id="closeRoom" aria-label="关闭房间设置" class="ghost">×</button></div>
+  <div class="dialogMain">
+    <p class="disclaimer">本地模拟建房和加入流程，不连接其他设备。请用测试密码，不要输入真实账号密码。</p>
+    <div class="tabs" role="group" aria-label="房间操作">
+      <button data-room="manage" aria-pressed="true">我的房间</button>
+      <button data-room="create" aria-pressed="false">创建房间</button>
+      <button data-room="join" aria-pressed="false">模拟加入</button>
+    </div>
+    <div id="manage">
+      <div class="split"><h3 id="roomName"></h3><span id="roomDetails" class="faint"></span></div>
+      <ul id="members"></ul>
+      <label class="switch"><input id="lock" type="checkbox">锁定房间，暂停新成员加入</label>
+      <form id="passForm" class="roomForm" autocomplete="off">
+        <label class="field">修改房间密码<input id="passChange" type="password" placeholder="留空则取消密码" autocomplete="new-password" maxlength="48"></label>
+        <button type="submit">更新密码</button>
+      </form>
+    </div>
+    <form id="create" class="roomForm" hidden autocomplete="off">
+      <label class="field">房间名<input id="newName" type="text" value="晚班小队" required maxlength="14"></label>
+      <label class="field">房间密码（可选）<input id="newPass" type="password" placeholder="只用测试字符" autocomplete="new-password" maxlength="48"></label>
+      <small>创建后切换到新房间，清空当前演练记录。房间暂定最多 5 人。</small>
+      <button type="submit" class="primary">创建并进入</button>
+    </form>
+    <form id="join" class="roomForm" hidden autocomplete="off">
+      <label class="field">房间号<input type="text" id="joinCode" maxlength="6" inputmode="numeric" required></label>
+      <label class="field">模拟队友昵称<input type="text" id="joinName" value="阿林" maxlength="10" required></label>
+      <label class="field">房间密码<input type="password" id="joinPass" placeholder="无密码则留空" autocomplete="off" maxlength="48"></label>
+      <button type="submit" class="primary">验证并加入</button>
+    </form>
+    <p id="roomFeedback" role="status"></p>
+  </div>
+</dialog>
+<script>
+'use strict';

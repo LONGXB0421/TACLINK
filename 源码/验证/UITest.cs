@@ -1,0 +1,511 @@
+using System;
+using System.Threading.Tasks;
+using System.IO;
+using System.Windows.Forms;
+using System.Diagnostics;
+using System.Drawing;
+using System.Text;
+using System.Linq;
+using System.Threading;
+
+namespace Squad {
+ internal partial class Shell {
+    static string log=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"UI-result.txt");
+    void Log(string s){File.AppendAllText(log,s+Environment.NewLine,Encoding.UTF8);}
+    partial void InitializationFailed(Exception ex){Log("FAIL "+ex);}
+    async Task TestCondition(string expr,string note){
+        var t=Stopwatch.StartNew();string last="";
+        while(t.ElapsedMilliseconds<6500){
+            last=await web.ExecuteScriptAsync("Boolean("+expr+")");
+            if(last=="true"){Log("PASS "+note);return;}
+            await Task.Delay(75);
+        }
+        throw new Exception(note+" "+last+" "+await web.ExecuteScriptAsync("document.body?.innerText?.slice(0,650)"));
+    }
+    async Task JS(string expr){await web.ExecuteScriptAsync(expr);}
+    async Task Snap(string name){
+        await Task.Delay(130);
+        using(var stream=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name+".png")))
+          await web.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,stream);
+    }
+    void Check(bool ok,string msg){if(!ok)throw new Exception(msg);Log("PASS "+msg);}
+    readonly ManualResetEventSlim mayForward=new ManualResetEventSlim(true);
+    partial void BeforeWriteForTests(){
+        if(!mayForward.Wait(8500))throw new TimeoutException("Packet gate");
+    }
+    Task SubmitForCheck(byte[] jpeg,bool voice){
+        var session=link;
+        int g=reportGeneration;
+        var body=ReportPacket.Build(jpeg,++serial,25,voice);
+        long start=liveTime.ElapsedMilliseconds-25;
+        return Task.Run(()=>SubmitCaptured(session,body,g,start));
+    }
+    void SaveOverlay(string name){
+        using(var bmp=new Bitmap(480,270))
+        using(var g=Graphics.FromImage(bmp)){
+            PaintReport(g,bmp.Size);
+            var red=bmp.GetPixel(204,135);
+            Check(red.R>235&&red.G<90&&red.B<100,"native overlay paints centered red frame");
+            bmp.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+    async Task VerifyHostPreview(Peer teammate,byte[] picture){
+        int delivered=0;byte[] image=null;int undo=0;
+        teammate.OnReport=p=>{
+            if(p[1]!=1)return;
+            if(p[0]==0x55){Interlocked.Increment(ref undo);return;}
+            image=p;Interlocked.Increment(ref delivered);
+        };
+        int before=shots.Count;
+        Check(!ShowingReport&&boardHidden,"self preview check starts from a hidden board");
+        mayForward.Reset();
+        Task send=SubmitForCheck(picture,false);int number=serial;
+        try{
+            await TestCondition("current()?.self&&current()?.status==='发送中'&&!$('mainShot').hidden&&$('mainCaption').textContent.includes('我 · 发送中')","local photo shown before even writing to socket");
+            Check(delivered==0&&ShowingReport&&selection==0&&!boardHidden&&!pinned&&shots[0].Slot==1&&shots[0].Serial==number,"room host sees own new photo immediately");
+            Check(shots.Count==before+1&&!allow&&uploader==null&&listener==null,"local display independent of location and microphone");
+            SaveOverlay("host-before-net");
+            await Snap("host-local");
+            await TestCondition("current().status==='未确认'","pending local picture does not imply receipt");
+            Check(shots[0].Status=="未确认"&&delivered==0,"timeout status is reflected on native board");
+        }finally{mayForward.Set();}
+        await send;
+        await TestCondition("current()?.status==='已转发'&&$('mainCaption').textContent.includes('我 · 已转发')&&$('mainCaption').textContent.includes('秒前')","delayed receipt updates existing picture");
+        await Task.Delay(100);
+        Check(delivered==1&&image!=null&&image[1]==1&&image.Skip(ReportPacket.Prefix).SequenceEqual(picture),"exact preview JPEG reaches one teammate once");
+        Check(shots.Count==before+1&&shots[0].Serial==number,"receipt did not duplicate host history");
+        SaveOverlay("host-forwarded");
+        await Snap("host-confirmed");
+        long oldTime=shots[0].At,oldDeadline=visibleUntil;
+        OnReport(link,image,reportGeneration);
+        await Task.Delay(80);
+        Check(shots.Count==before+1&&shots[0].At==oldTime&&visibleUntil==oldDeadline&&shots[0].Status=="已转发","old-style echo cannot duplicate the picture or reset age or timer");
+        await TestCondition("feed.filter(x=>x.self).length===1","single local web history entry after receipt");
+        await JS("$('older').click()");
+        await TestCondition("paused&&!current().self","rewind before speech");
+        Check(selection==1&&pinned,"native rewind before local speech");
+        await Task.Delay(280);
+        await SubmitForCheck(picture,true);int spoken=serial;
+        await TestCondition("current()?.self&&current()?.type==='口令'&&!paused&&current()?.status==='已转发'","local speech overrides rewind immediately");
+        Check(!pinned&&selection==0&&ShowingReport&&shots[0].Voice&&shots[0].Serial==spoken,"native speech self preview selected");
+        var incoming=ReportPacket.Build(picture,spoken,90,false);
+        Check(teammate.Report(incoming),"different sender may use same sequence");
+        await TestCondition("feed.length===4&&current().self&&unseen>0","simultaneous teammate report kept in history while self preview is visible");
+        Check(ShowingReport&&shots[selection].Slot==1&&shots[selection].Serial==spoken,"brief local preview guard");
+        await TestCondition("current()?.report?.slot===2&&current().report.id==="+spoken+"&&!paused","newest teammate image follows brief local confirmation");
+        Check(ShowingReport&&selection==0&&shots[0].Slot==2,"automatic return to teammate");
+        await JS("$('undo').click()");
+        await TestCondition("feed.length===3&&current().report.slot===2&&feed.filter(x=>x.self).length===1","undo removes own report only");
+        await Task.Delay(150);
+        Check(undo==1&&shots.Count==before+2&&shots[0].Slot==2&&shots[0].Serial==spoken&&shots[1].Serial==number,"undo reached teammate and preserved both other images");
+        await Task.Delay(300);
+        mayForward.Reset();
+        var immediate=SubmitForCheck(picture,false);
+        try{
+            await TestCondition("current()?.self&&current().status==='发送中'","local preview ready for immediate F9");
+            await JS("$('undo').click()");
+            await Task.Delay(100);
+            Check(shots[0].RecallRequested&&shots[0].AwaitingWrite,"undo before transmission is ordered after the report");
+        }finally{mayForward.Set();}
+        await immediate;
+        await TestCondition("feed.length===3&&current().report.slot===2","instant undo does not leave a duplicate");
+        await Task.Delay(120);
+        Check(undo==2&&delivered==3&&shots.Count==before+2,"early undo also propagated once");
+        // Exercise the legacy JPEG echo protocol with local preview still enabled.
+        var receipt=link.OnReceipt;
+        link.OnReceipt=null;link.SetReporting(true);
+        await Task.Delay(310);
+        await SubmitForCheck(picture,false);
+        await TestCondition("current()?.self&&current().status==='房间已收'&&feed.length===4","legacy host returns JPEG as receipt, not a second entry");
+        Check(ShowingReport&&shots.Count==before+3&&shots[0].Serial==serial,"legacy local confirmation handled once");
+        link.OnReceipt=receipt;link.SetReporting(true);
+    }
+    sealed class Fixture:Form{
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr window,IntPtr before,int x,int y,int w,int h,uint flags);
+        protected override bool ShowWithoutActivation{get{return true;}}
+        public Fixture(string title,bool second){
+            Text=title;ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;
+            StartPosition=FormStartPosition.Manual;Bounds=new Rectangle(-1800,-1300,960,540);
+            BackColor=second?Color.DarkOrange:Color.FromArgb(18,55,78);
+            Paint+=(s,e)=>{
+                e.Graphics.FillRectangle(second?Brushes.Yellow:Brushes.MediumSpringGreen,ClientSize.Width/2-46,ClientSize.Height/2-43,92,86);
+                using(var font=new Font("Microsoft YaHei UI",23)){
+                    e.Graphics.DrawString(Text,font,Brushes.White,45,48);
+                }
+            };
+            Show();WindowChoice.OwnFixtures.Add(Handle);
+            Place(second?110:16,second?60:25,960,540);
+        }
+        public void Place(int x,int y,int w,int h){
+            SetWindowPos(Handle,new IntPtr(1),x,y,w,h,0x50);Invalidate();Update();
+        }
+        protected override void OnFormClosed(FormClosedEventArgs e){WindowChoice.OwnFixtures.Remove(Handle);base.OnFormClosed(e);}
+    }
+    void FocusForTest(IntPtr h){
+        ForegroundGame.TestButtons.Clear();ForegroundGame.TestForeground=h;checkedAt=-1000;CheckGame();
+    }
+    void TapTestKey(string action){
+        int vk=style.Codes[action];ForegroundGame.TestButtons.Add(vk);CheckGame();
+        ForegroundGame.TestButtons.Remove(vk);CheckGame();
+    }
+    async Task ChooseFixture(string title,bool snapshot){
+        await JS("$('pickSource').click()");
+        await TestCondition("$('sourceDialog').open&&$('pickList').children.length>=1","window picker opened with own test windows");
+        await JS("$('pickQuery').value='"+title+"';$('pickQuery').dispatchEvent(new Event('input'));");
+        await TestCondition("$('pickList').children.length===1","filter by window title");
+        await JS("$('pickList').firstElementChild.click()");
+        if(snapshot)await Snap("window-picker");
+        await JS("$('pickConfirm').click()");
+        await TestCondition("!$('sourceDialog').open&&window.placement.state.selected&&window.placement.state.title==='"+title+"'","selected exact top-level window");
+    }
+    async Task VerifyFreePlacement(){
+        await JS("$('position').value='free';$('position').dispatchEvent(new Event('input'));$('position').dispatchEvent(new Event('change'));");
+        await TestCondition("$('placeDialog').open","custom position opens the editor");
+        await JS("$('offsetX').value='0';$('offsetX').dispatchEvent(new Event('input'));$('placeCancel').click()");
+        await TestCondition("!$('placeDialog').open&&$('position').value==='br'","cancel restores previous preset");
+        Check(style.Corner=="br","cancelled draft never changed native overlay");
+        await JS("$('moveBox').click()");
+        await TestCondition("$('placeDialog').open&&$('placeShape').textContent.includes('960')","placement preview reads client dimensions");
+        await JS("$('offsetX').value='22.5';$('offsetX').dispatchEvent(new Event('input'));$('offsetY').value='70.25';$('offsetY').dispatchEvent(new Event('input'));");
+        await Snap("placement-native");
+        await JS("$('placeZoom').click()");
+        await TestCondition("Math.abs($('placeTile').offsetWidth/$('placeArea').offsetWidth-.58)<.005&&$('offsetX').value==='22.5'&&$('offsetY').value==='70.25'","expanded preview shares offsets");
+        await JS("$('placeZoom').click()");
+        await TestCondition("Math.abs($('placeTile').offsetWidth/$('placeArea').offsetWidth-.25)<.005","normal size restored after zoom preview");
+        await JS("$('placeSave').click()");
+        await TestCondition("!$('placeDialog').open&&$('position').value==='free'&&!$('savedInfo').hidden&&$('savedInfo').textContent.includes('已保存')","save free placement");
+        Check(style.Corner=="free"&&style.OffsetX==2250&&style.OffsetY==7025,"native dimensions match position editor");
+        var saved=Data.Parse(Data.Json(Preferences.Load()));
+        Check(saved.Num("offsetX")==2250&&saved.Num("offsetY")==7025&&saved.Str("corner")=="free","position saved to preferences");
+        Check(!File.ReadAllText(Preferences.Location).Contains("练习窗口")&&!saved.ContainsKey("target")&&!saved.ContainsKey("general"),"saved setup contains no window title, target handle or mode");
+        await JS("$('savedInfo').hidden=true;$('position').value='br';appearance()");
+        await Task.Delay(50);
+        Publish(new{kind="bootstrap",addresses=Net.Addresses(),folder="",preferences=Preferences.Load()});
+        await TestCondition("$('position').value==='free'&&window.placement.offset().offsetX===2250&&window.placement.offset().offsetY===7025","saved offsets restored");
+        await Task.Delay(100);
+        Check(style.Destination(new Rectangle(-960,100,960,540),false)==new Rectangle(-798,385,240,135),"relative offsets correct on a negative-coordinate monitor");
+        var cfg=new OverlaySettings{Corner="free"};
+        int placements=0;
+        foreach(var r in new[]{new Rectangle(-1920,-400,1920,1080),new Rectangle(30,40,320,200),new Rectangle(-1000,5,960,1360),new Rectangle(6,240,3440,1440),new Rectangle(10,14,780,184)}){
+            foreach(int n in new[]{16,25,46})foreach(int x in new[]{0,5000,10000})foreach(int y in new[]{0,5000,10000})foreach(bool zoom in new[]{false,true}){
+                cfg.Size=n;cfg.OffsetX=x;cfg.OffsetY=y;
+                var rect=cfg.Destination(r,zoom);
+                if(!r.Contains(rect)||x==0&&r.Left!=rect.Left||y==0&&r.Top!=rect.Top||
+                   x==10000&&r.Right!=rect.Right||y==10000&&r.Bottom!=rect.Bottom)throw new Exception("area clamp mismatch");
+                placements++;
+            }
+        }
+        Check(placements==270,"270 combinations of edges, monitors, normal/expanded sizes contained");
+    }
+    async Task VerifyWindowTrial(){
+        Check(!generalMode&&target==null&&!localTrial,"Tarkov is default with no bound window");
+        using(var w1=new Fixture("练习窗口 A",false))
+        using(var w2=new Fixture("练习窗口 B",true)){
+            try{
+                await Task.Delay(300);
+                await JS("$('useWindow').click()");
+                await TestCondition("window.placement.state.general&&!window.placement.state.selected&&$('teamTab').disabled&&$('localTrial').disabled","window mode awaits explicit selection and blocks location");
+                Check(!allow&&uploader==null&&listener==null&&link==null&&server==null&&offered.Count==0,"switch alone neither enumerates titles nor starts capture");
+                await JS("squadUI.send('source',{command:'select',token:'out-of-list'})");
+                await TestCondition("$('sourceHint').textContent.includes('刷新')","unlisted window token rejected");
+                await ChooseFixture("练习窗口 A",true);
+                Check(target!=null&&target.Choice.Hwnd==w1.Handle&&target.Valid()&&!reporting&&shots.Count==0,"choosing does not start capture");
+                await Snap("window-bound");
+                await VerifyFreePlacement();
+                await JS("$('localTrial').click()");
+                await TestCondition("$('liveHeading').textContent.includes('本机试报已开启')&&feed.length===0","offline trial explicitly enabled");
+                Check(localTrial&&reporting&&server==null&&link==null&&listener==null&&uploader==null,"trial creates no listener or network room");
+                await TestCondition("!$('micRefresh').disabled&&$('micToggle').disabled&&!$('micInput').value","no implicit default microphone");
+                await JS("$('micRefresh').click()");
+                await TestCondition("!$('micRefresh').disabled&&!$('micInput').value","device refresh never auto-selects or activates");
+                Check(physicalInputs.Values.All(m=>MicHardware.Allowed(true,m.Form,m.Name,m.Parent))&&listener==null,"only eligible hardware microphone tokens offered");
+                await JS("squadUI.send('speech',{mic:'not-from-device-picker',value:true,confirmed:true,words:'报点',threshold:75})");
+                await TestCondition("$('liveResult').textContent.includes('实体麦克风')","refuse stale or unlisted device token");
+                Check(listener==null&&reporting&&localTrial,"bad microphone selection preserves manual reporting");
+                await JS("$('micRefresh').scrollIntoView({block:'center'})");
+                await Snap("mic-native");
+                await JS("window.scrollTo(0,0)");
+                FocusForTest(w2.Handle);TapTestKey("fire");Trigger(true);
+                await Task.Delay(170);
+                Check(shots.Count==0&&captureBusy==0&&activeWindow==IntPtr.Zero,"other window in same process cannot trigger speech or key capture");
+                FocusForTest(w1.Handle);TapTestKey("fire");
+                await TestCondition("feed.length===1&&current().status==='本机试报'&&current().self","actual target JPEG reaches local preview via hotkey handler");
+                await Task.Delay(110);CheckGame();
+                Check(shots.Count==1&&ShowingReport&&display!=null&&display.Visible,"native report overlay active over selected window");
+                var first=ForegroundGame.Area(w1.Handle);
+                Check(display.Bounds==style.Destination(first,false),"native overlay at user offsets");
+                using(var pic=new Bitmap(shots[0].Photo)){
+                    Color c=pic.GetPixel(384,216);
+                    Check(c.G>210&&c.R<60&&c.B>95,"captured pixels belong to window A");
+                }
+                await Snap("window-local");
+                ForegroundGame.TestButtons.Add(style.Codes["peek"]);CheckGame();
+                Check(display.Bounds==style.Destination(first,true),"F4 uses selected position and scales within target");
+                ForegroundGame.TestButtons.Clear();CheckGame();
+                w1.Place(53,73,816,456);
+                await Task.Delay(180);CheckGame();
+                Check(display.Bounds==style.Destination(ForegroundGame.Area(w1.Handle),false),"overlay follows moved and resized window");
+                FocusForTest(w2.Handle);
+                Check(!display.Visible,"changing foreground hides overlay immediately");
+                await Task.Delay(1120);
+                FocusForTest(w1.Handle);Trigger(true);
+                await TestCondition("feed.length===2&&current().type==='口令'","actual selected window capture in speech handler");
+                FocusForTest(IntPtr.Zero);
+                await ChooseFixture("练习窗口 B",false);
+                await TestCondition("!document.body.classList.contains('inMatch')&&feed.length===0","changing trial window stops local recording and clears samples");
+                Check(target.Choice.Hwnd==w2.Handle&&listener==null&&!localTrial,"specific second window bound");
+                await JS("$('localTrial').click()");
+                await TestCondition("document.body.classList.contains('inMatch')","restart local test on replacement window");
+                await Task.Delay(350);FocusForTest(w2.Handle);TapTestKey("fire");
+                await TestCondition("feed.length===1&&current().status==='本机试报'","new window possible only after explicit re-selection");
+                using(var pic=new Bitmap(shots[0].Photo)){
+                    Color c=pic.GetPixel(384,216);Check(c.R>190&&c.G>200&&c.B<30,"new target pixels from B");
+                }
+                w2.Close();FocusForTest(w1.Handle);
+                await TestCondition("!window.placement.state.selected&&$('localTrial').disabled&&!document.body.classList.contains('inMatch')","target close requires a fresh choice");
+                Check(generalMode&&target==null&&!reporting&&!localTrial&&shots.Count==0,"no fallback to another process window or screen");
+                await JS("$('useEft').click()");
+                await TestCondition("!window.placement.state.general&&!$('teamTab').disabled","return to EFT mode");
+                Check(!allow&&uploader==null&&!reporting,"return to game mode never auto-restarts upload");
+                await JS("$('position').value='br';appearance();$('saveSetup').click();$('savedInfo').hidden=true");
+                await Task.Delay(100);
+            }finally{FocusForTest(IntPtr.Zero);}
+        }
+    }
+    async Task VerifyWindowRoom(Peer peer,byte[] remote){
+        await JS("if(!$('tmBound').checked)$('tmBound').click();$('tmStart').click()");
+        await TestCondition("$('tmTimer').textContent.includes('已启动')","timer running before source change");
+        var room=link;int previous=shots.Count;
+        await JS("$('reportTab').click();$('older').click()");
+        await TestCondition("paused&&index()===1","rewind before changing mode");
+        await JS("$('useWindow').click()");
+        await TestCondition("window.placement.state.general&&$('teamTab').disabled&&!squadUI.room().members[0].enabled&&$('tmTimer').textContent==='未启动'","leaving game mode stops position sharing");
+        Check(!allow&&!link.Enabled&&uploader==null&&reporting&&link.Reporting&&link==room&&link.Connected&&shots.Count==previous,"switch keeps room and image history while disabling location");
+        Check(pinned&&selection==1,"same history selection retained on source change");
+        await JS("squadUI.send('enable',{value:true});squadUI.send('start',{key:10,interval:2,heading:false,confirmed:true})");
+        await TestCondition("$('liveResult').textContent.includes('通用窗口')","native location enable rejected outside EFT");
+        Check(!allow&&uploader==null&&!link.Enabled&&listener==null&&!Directory.EnumerateFiles(directory).Any(),"no location data or special keys in window mode");
+        int sent=0;byte[] wire=null;
+        peer.OnReport=p=>{if(p[0]==0x52&&p[1]==1){wire=p;Interlocked.Increment(ref sent);}};
+        using(var w=new Fixture("联机练习窗口",false)){
+            try{
+                await Task.Delay(220);
+                await ChooseFixture("联机练习窗口",false);
+                await JS("$('moveBox').click();$('offsetX').value='100';$('offsetX').dispatchEvent(new Event('input'));$('offsetY').value='0';$('offsetY').dispatchEvent(new Event('input'));$('placeApply').click()");
+                await Task.Delay(100);
+                FocusForTest(w.Handle);TapTestKey("fire");
+                await TestCondition("current()?.self&&current()?.status==='已转发'&&current()?.report.id==="+serial,"bound window hotkey, host preview and transfer receipt");
+                await Task.Delay(130);CheckGame();
+                Check(sent==1&&wire!=null&&shots.Count==previous+1&&ShowingReport&&display.Visible,"teammate received one new window report");
+                var area=ForegroundGame.Area(w.Handle);
+                Check(display.Bounds.Right==area.Right&&display.Bounds.Top==area.Top&&style.Corner=="free","live report flush against top-right corner");
+                using(var stream=new MemoryStream(wire,ReportPacket.Prefix,wire.Length-ReportPacket.Prefix))
+                using(var received=new Bitmap(stream)){
+                    var c=received.GetPixel(384,216);
+                    Check(received.Width==768&&received.Height==432&&c.G>210&&c.R<60&&c.B>95,"peer decoded selected window central marker");
+                }
+                Log("Window report processing "+shots[0].ProcessingMs+" ms, JPEG "+(wire.Length-ReportPacket.Prefix)+" bytes");
+                await Task.Delay(335);
+                mayForward.Reset();
+                try{
+                    TapTestKey("fire");
+                    await TestCondition("current()?.self&&current()?.status==='发送中'&&current()?.report.id==="+serial,"second selection can be cancelled before wire write");
+                    FocusForTest(IntPtr.Zero);
+                    await JS("$('freeSource').click()");
+                    await TestCondition("!window.placement.state.selected&&$('liveHeading').textContent.includes('仅接收')","release binding leaves only incoming images active");
+                }finally{mayForward.Set();}
+                await Task.Delay(180);
+                Check(sent==1&&shots.Count==previous+1&&!display.Visible&&target==null&&captureBusy==0,"unsent image discarded when target is released");
+                FocusForTest(w.Handle);TapTestKey("fire");
+                await Task.Delay(100);
+                Check(sent==1&&captureBusy==0&&shots.Count==previous+1,"no desktop fallback after unbind");
+                peer.Report(ReportPacket.Build(remote,1251,61,false));
+                await TestCondition("current()?.report?.id===1251&&current()?.user==='队友A'","unbound receiver still gets teammate reports");
+                Check(!display.Visible&&reporting&&shots.Count==previous+2&&activeWindow==IntPtr.Zero,"unbound receiver has no overlay on unrelated apps");
+                await JS("$('useEft').click()");
+                await TestCondition("!window.placement.state.general&&!$('teamTab').disabled","return to EFT during room");
+                Check(link==room&&link.Reporting&&!allow&&!link.Enabled&&uploader==null,"return to EFT preserves current room, no upload resumes");
+            }finally{FocusForTest(IntPtr.Zero);peer.OnReport=null;}
+        }
+    }
+    async Task VerifyTrialToRoom(){
+        using(var w=new Fixture("入房练习窗口",false)){
+            try{
+                await JS("if($('netRoom').open)$('netRoom').close();$('reportTab').click();$('useWindow').click()");
+                await TestCondition("window.placement.state.general","window mode before trial to room");
+                await ChooseFixture("入房练习窗口",false);
+                await JS("$('localTrial').click()");
+                await TestCondition("$('liveHeading').textContent.includes('本机试报已开启')","trial for room join test");
+                await Task.Delay(330);FocusForTest(w.Handle);TapTestKey("fire");
+                await TestCondition("feed.length===1&&current()?.status==='本机试报'","trial photo ready before joining");
+                FocusForTest(IntPtr.Zero);
+                await JS("$('roomBtn').click();$('netCreate').click();$('netKind').value='local';$('netKind').dispatchEvent(new Event('change'));$('netIp').value='127.0.0.1';$('netGo').click()");
+                await TestCondition("!$('netManage').hidden&&squadUI.room()&&feed.length===0&&!document.body.classList.contains('inMatch')","room entry clears offline trial photos");
+                Check(link!=null&&link.Connected&&!link.Reporting&&!reporting&&!localTrial&&!allow&&shots.Count==0&&listener==null&&uploader==null,"joining never converts local trial into broadcasting");
+                FocusForTest(w.Handle);TapTestKey("fire");
+                await Task.Delay(130);
+                Check(shots.Count==0&&captureBusy==0&&target!=null,"joining with a chosen target leaves hotkey inactive");
+                await JS("$('netLeave').click()");
+                await TestCondition("!squadUI.room()","closed trial test room");
+            }finally{FocusForTest(IntPtr.Zero);}
+        }
+    }
+    async partial void OnReadyForTests(){
+        try{
+            File.WriteAllText(log,"Native verification"+Environment.NewLine,Encoding.UTF8);
+            await TestCondition("document.body?.dataset.desktop==='ready'","WebView2 local page ready");
+            Check(!allow&&directory==""&&uploader==null&&link==null,"startup idle");
+            await TestCondition("!$('emptyReport').hidden&&feed.length===0","startup shows no synthetic screenshots");
+            Check(Text=="战术数据链 TACLINK","TACLINK desktop title");
+            var info=FileVersionInfo.GetVersionInfo(Application.ExecutablePath);
+            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.2.1.0","EXE metadata credits LONGXB");
+            await TestCondition("$('productName').textContent.includes('TACLINK')&&$('productName').textContent.includes('战术数据链')&&document.title==='战术数据链 TACLINK'&&document.querySelector('meta[name=author]').content==='LONGXB'","visible product branding and author");
+            await Snap("main-native");
+            await JS("$('showGuide').click()");
+            await TestCondition("$('guide').open&&$('guideText').textContent.includes('创建异地房间')&&$('guideText').textContent.includes('拖动定位')","embedded instructions are current");
+            await TestCondition("$('guideHeading').textContent.includes('LONGXB')&&$('guideText').textContent.includes('TACLINK.exe')","guide displays publisher and filename");
+            await Snap("guide-native");
+            await JS("$('guideLicenses').click()");
+            await TestCondition("$('guideText').textContent.includes('PeerJS 1.5.5')&&$('guideText').textContent.includes('Microsoft WebView2')&&$('guideText').textContent.includes('tarkov.dev')","embedded third-party notices");
+            await JS("$('guideClose').click();$('roomBtn').click()");
+            await TestCondition("$('netKind').value==='remote'&&$('netIpWrap').hidden&&$('netGo').textContent.includes('创建异地房间')","a single EXE offers Internet hosting by default");
+            await Snap("room-create");
+            await JS("$('netJoin').click();$('netInvite').value='P1/missing';$('netGo').click()");
+            await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('不完整')","short internet invite rejected locally");
+            Check(server==null&&link==null&&rtc==null&&!joining,"failed invite releases offline state");
+            await JS("$('netCreate').click();$('netNick').value='侦察员';$('netClose').click();window.scrollTo(0,0)");
+            await JS("$('tmGap').value='17';$('size').value='32';$('saveSetup').click()");
+            await TestCondition("!$('savedInfo').hidden&&$('savedInfo').textContent.includes('已保存')","settings save");
+            var pref=Data.Parse(Data.Json(Preferences.Load()));
+            Check(pref.Num("interval")==17&&pref.Num("size")==32&&!pref.ContainsKey("password")&&!pref.ContainsKey("enabled")&&!pref.ContainsKey("folder"),"preferences exclude room and activation");
+            await JS("$('tmGap').value='5';$('size').value='25'");
+            Publish(new{kind="bootstrap",addresses=Net.Addresses(),folder="",preferences=Preferences.Load()});
+            await TestCondition("$('tmGap').value==='17'&&$('size').value==='32'&&$('teamTag').textContent==='关'&&$('tmTimer').textContent==='未启动'","restoring preferences cannot start capture");
+            await JS("$('tmGap').value='5';$('size').value='25';$('savedInfo').hidden=true;$('saveSetup').click()");
+            await TestCondition("!$('savedInfo').hidden&&$('savedInfo').textContent.includes('已保存')","settings updated");
+            await JS("$('savedInfo').hidden=true");
+            await VerifyWindowTrial();
+            await JS("$('practice').click();$('fire').click();$('older').click()");
+            await TestCondition("feed.length===5&&index()===1&&paused","explicit practice and arrows");
+            await JS("$('latest').click();window.scrollTo(0,0)");
+            await TestCondition("$('savedInfo').hidden&&$('flash').hidden&&!$('popup').hidden","practice preview visible after transient notices");
+            await Snap("taclink-practice");
+            // Only the program's own illustrated training scene, no desktop capture.
+            string sampleData=(await web.ExecuteScriptAsync("source('front').toDataURL('image/jpeg',.86).split(',')[1]")).Trim('"');
+            byte[] synthetic;
+            using(var stream=new MemoryStream(Convert.FromBase64String(sampleData)))
+            using(var bmp=new Bitmap(stream)){synthetic=FrameGrab.Shrink(bmp);}
+            Check(synthetic!=null,"test image from local drawing");
+            await JS("$('roomBtn').click();$('netKind').value='local';$('netKind').dispatchEvent(new Event('change'));$('netIp').value='127.0.0.1';$('netPassword').value='local test';$('netGo').click()");
+            await TestCondition("!$('netManage').hidden&&$('netCode').value.startsWith('T1/127.')","password protected room");
+            await Snap("room-native");
+            await Task.Delay(650);
+            Check(link!=null&&link.Connected&&!link.Enabled&&!allow&&uploader==null&&directory=="","joining does not authorize any position upload or screenshot");
+            await JS("$('netDone').click();$('teamTab').click();$('tmEnable').click()");
+            await TestCondition("$('tmEnable').getAttribute('aria-checked')==='true'&&$('tmStart').disabled","position can be receive-only");
+            Check(link.Enabled&&allow&&uploader==null&&directory=="","receive-only idle");
+            await JS("$('tmFill').click();$('tmParse').click()");
+            await TestCondition("$('tmParsing').textContent.includes('15.3')","native parser");
+            await JS("squadUI.send('start',{key:10,interval:2,heading:false,confirmed:false})");
+            await TestCondition("$('tmStatus').textContent.includes('确认')","no implicit consent");
+            Check(uploader==null,"no screenshot after missing consent");
+            string dir=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"UI-tmp-"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            directory=dir;Publish(new{kind="folder",folder=directory});
+            await Task.Delay(80);
+            await JS("$('tmGap').value='2';$('tmBound').click();$('tmStart').click()");
+            await TestCondition("$('tmTimer').textContent.includes('已启动')","manual start only");
+            await Task.Delay(900);
+            Check(uploader!=null&&!Directory.EnumerateFiles(dir).Any(),"non-game window skipped");
+            await JS("$('tmEnable').click()");
+            await TestCondition("$('tmTimer').textContent==='未启动'&&$('teamTag').textContent==='关'","master off stops uploader");
+            Check(!allow&&uploader==null&&link.Connected&&!link.Enabled,"room remains alive when location disabled");
+            await JS("$('reportTab').click();$('fire').click();$('older').click();");
+            await TestCondition("feed.length===0&&!$('emptyReport').hidden","joining clears local practice images");
+            await Snap("waiting-native");
+            Check(listener==null&&!reporting&&!link.Reporting,"no live reports or microphone on join");
+            await JS("$('liveToggle').click()");
+            await TestCondition("$('liveHeading').textContent.includes('已开启')&&feed.length===0&&document.body.classList.contains('inMatch')","game report session starts with clear history");
+            Check(reporting&&link.Reporting&&listener==null&&uploader==null&&!allow,"live reports can run alone");
+            await SubmitForCheck(synthetic,false);
+            await TestCondition("feed.length===1&&current().self&&current().status==='仅自己'&&$('mainCaption').textContent.includes('仅自己')","solo host has a clearly marked local image");
+            Check(ShowingReport&&shots.Count==1&&shots[0].Slot==link.Id&&shots[0].Status=="仅自己","solo host native preview");
+            await JS("$('undo').click()");
+            await TestCondition("feed.length===0","solo host can retract");
+            Check(shots.Count==0&&boardHidden,"solo host board cleared after undo");
+            var peer=new Peer(link.Invite,"队友A","local test","",v=>{},()=>{});peer.Start();
+            peer.SetEnabled(true);peer.SetReporting(true);
+            try{
+              await TestCondition("squadUI.room().members.length===2&&squadUI.room().members[1].reports","both in one room");
+              byte[] pic;
+              using(var bmp=new Bitmap(920,540)){
+                using(var g=Graphics.FromImage(bmp)){g.Clear(Color.DarkOliveGreen);g.FillRectangle(Brushes.Orange,410,230,100,80);}
+                pic=FrameGrab.Shrink(bmp);
+              }
+              peer.Report(ReportPacket.Build(pic,104,54,false));
+              await TestCondition("feed.length===1&&current().user==='队友A'&&!$('mainShot').hidden","actual report received in main app with team off");
+              Check(shots.Count==1&&uploader==null&&captureBusy==0,"received image in native history did not request screenshot");
+              await Snap("report-native");
+              await JS("$('teamTab').click();$('tmEnable').click()");
+              await TestCondition("squadUI.room().members[0].enabled","optional receive enabled without leaving report");
+              var fix=new Fix{X=10,Y=7,Z=90,Yaw=240};
+              bool sent=await Task.Run(()=>peer.Offer(fix,1,1,160,false,()=>true));
+              Check(sent,"position sent to report room");
+              await TestCondition("!$('tmCanvas').hidden&&$('tmCount').textContent.includes('1 / 2')&&$('tmRoster').textContent.includes('秒前')","only coords drawn in same app");
+              Check(mapOverlay.Count==1&&shots.Count==1&&uploader==null&&reporting,"separate state for image and point");
+              await Snap("team-native");
+              await JS("$('saveSetup').click()");
+              await Task.Delay(200);
+              var saved=File.ReadAllText(Preferences.Location);
+              Check(!saved.Contains("local test")&&!saved.Contains("队友A")&&!saved.Contains("UI-tmp")&&!saved.Contains("enabled")&&!saved.Contains("running")&&!saved.Contains("allow")&&!saved.Contains("voiceOn"),"saving during room activity stores no sensitive state");
+              await JS("$('savedInfo').hidden=true");
+              await JS("$('reportTab').click();$('liveToggle').click()");
+              await TestCondition("!document.body.classList.contains('inMatch')&&feed.length===0","report toggle clears report data");
+              Check(allow&&link.Enabled&&mapOverlay.Count==1&&shots.Count==0&&!reporting,"turning off reports preserves location");
+              await JS("$('liveToggle').click()");
+              await TestCondition("document.body.classList.contains('inMatch')&&squadUI.room().members[0].reports","reports restarted in same room");
+              await Task.Delay(300);
+              peer.Report(ReportPacket.Build(pic,105,61,true));
+              await TestCondition("feed.length===1&&current().type==='口令'","report after restart");
+              await JS("$('teamTab').click();$('tmEnable').click()");
+              await TestCondition("$('teamTag').textContent==='关'&&$('tmCanvas').hidden&&feed.length===1","location toggle preserves reports");
+              Check(!allow&&mapOverlay.Count==0&&shots.Count==1&&reporting,"native state isolation");
+              await Task.Delay(300);
+              peer.Report(ReportPacket.Build(pic,106,250,false));
+              await TestCondition("feed.length===2","two live images in history");
+              await JS("$('older').click()");
+              await TestCondition("current().report.id===105&&paused","rewind while location disabled");
+              Check(selection==1&&pinned,"native overlay history follows previous button");
+              await JS("$('latest').click()");
+              await TestCondition("current().report.id===106&&!paused","return to latest image");
+              Check(selection==0&&!pinned,"native overlay returns to latest");
+              peer.Report(ReportPacket.Undo(106));
+              await TestCondition("feed.length===1&&current().report.id===105","remote report withdrawal");
+              await JS("$('hide').click()");
+              await TestCondition("hidden","board hidden on demand");
+              Check(boardHidden,"native overlay hidden too");
+              await JS("$('reportTab').click()");
+              await VerifyHostPreview(peer,synthetic);
+              await JS("$('fire').click()");
+              await TestCondition("$('liveResult').textContent.includes('没有截图')","out-of-game click does not capture desktop");
+              await JS("$('teamTab').click();$('tmEnable').click()");
+              await TestCondition("squadUI.room().members[0].enabled","receive toggled on");
+              await Task.Delay(100);
+              await JS("$('tmBound').click();$('tmStart').click()");
+              await TestCondition("$('tmTimer').textContent.includes('已启动')","scheduled position on while live on");
+              await JS("$('tmReset').click();$('tmRoundMap').value='8';$('tmRoundOK').click()");
+              await TestCondition("squadUI.room().map===8&&$('tmTimer').textContent==='未启动'","map change stops upload");
+              Check(uploader==null&&reporting&&link.Reporting&&link.Enabled,"new round retains report feature");
+              await VerifyWindowRoom(peer,pic);
+            }finally{peer.Dispose();}
+            await JS("$('roomBtn').click();$('netLeave').click()");
+            await TestCondition("$('netManage').hidden&&$('roomTitle').textContent==='未加入房间'","owner shutdown");
+            Check(server==null&&link==null&&uploader==null,"clean shutdown");
+            await VerifyTrialToRoom();
+            Log("ALL PASS");
+        }catch(Exception ex){Log("FAIL "+ex);}
+        finally{Close();}
+    }
+ }
+}

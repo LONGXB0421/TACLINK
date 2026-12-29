@@ -1,0 +1,126 @@
+<main id="teamRoot" hidden>
+  <div class="tm-top">
+    <div>
+      <h2>队友位置 <span id="teamState">已关闭</span></h2>
+      <p id="teamExplain">进房不会截图。开启后可以查看队友，上传自己的位置需另行启动。</p>
+    </div>
+    <button role="switch" id="tmEnable" aria-checked="false" aria-label="队友位置"><span></span></button>
+  </div>
+  <div class="tm-grid">
+    <section class="panel tm-board">
+      <div class="titlebar">
+        <div class="row"><h2 id="tmMapName">小队视图</h2><span id="tmType" class="tm-tag">未连接</span></div>
+        <div class="row tm-view" role="group" aria-label="位置显示方式">
+          <button id="tmListMode" aria-pressed="false">列表</button>
+          <button id="tmMapMode" aria-pressed="true">二维图</button>
+        </div>
+      </div>
+      <div class="tm-place" id="tmPlace">
+        <canvas id="tmCanvas" aria-label="队友地标示意图，地图以世界坐标轴对齐"></canvas>
+        <div id="tmEmpty">
+          <svg viewBox="0 0 75 75" aria-hidden="true"><circle cx="37.5" cy="37.5" r="29"/><circle cx="37.5" cy="37.5" r="17"/><path d="M37 1v12M37 63v11M2 37h11M62 37h12"/><path d="m24 47 21-21 6 26-12-9Z" fill="currentColor" stroke-width="1"/></svg>
+          <h3 id="tmEmptyTitle">队友位置已关闭</h3>
+          <p id="tmEmptyText">截图报点、回看和房间照常可用</p>
+          <div class="row">
+            <button id="tmRoomOpen" class="primary">创建或加入房间</button>
+            <button id="tmExample">体验三人示例</button>
+          </div>
+        </div>
+        <div class="tm-scale" id="tmScale" hidden>
+          <button id="tmFull" aria-pressed="true">全图</button><button id="tmNear" aria-pressed="false">附近</button>
+        </div>
+        <button class="tm-end" id="tmEndDemo" hidden>退出示例</button>
+      </div>
+      <div class="tm-foot" id="tmNote" hidden>
+        <span id="tmMapNote"></span>
+        <span id="tmAxes">+X 向右 · +Z 向上</span>
+      </div>
+      <div class="tm-roster" id="tmRoster" hidden></div>
+      <div class="tm-bottom">
+        <div id="tmCount">当前没有位置数据</div>
+        <div class="row">
+          <select id="tmExampleMap" aria-label="本机示例地图" hidden></select>
+          <button id="tmReset" hidden>换图 / 新一局</button>
+          <button id="tmBackDemo" hidden>退出示例</button>
+        </div>
+      </div>
+    </section>
+    <aside class="panel tm-settings">
+      <div class="titlebar"><h2>上传我的位置</h2><span class="tm-tag" id="tmTimer">未启动</span></div>
+      <section class="tm-form">
+        <div class="tm-fields">
+          <label class="field">上传间隔（2–120）
+            <span class="tm-num"><input id="tmGap" type="number" min="2" max="120" value="5" step="1" inputmode="numeric"><span>秒</span></span>
+          </label>
+          <label class="field">专用截图键<select id="tmKey"></select></label>
+        </div>
+        <div class="tm-options"><button data-gap="3">3 秒</button><button data-gap="5" aria-pressed="true">5 秒</button><button data-gap="10">10 秒</button><button data-gap="30">30 秒</button></div>
+        <div class="tm-folder">
+          <div class="split"><label for="tmPick">塔科夫原生截图目录</label><button id="tmPick">选择目录</button></div>
+          <span id="tmDir">尚未选择</span>
+        </div>
+        <label class="switch"><input id="tmYaw" type="checkbox">额外分享我的朝向<span class="faint">+2 字节</span></label>
+        <div class="tm-safe">
+          <strong id="tmBytes">每次 14 字节位置数据</strong>
+          <small>不发送定位图、文件名或目录。房间确认后，仅将本轮可确认的定位图移入回收站，归属不明时保留。不要同时手动截图。</small>
+        </div>
+        <label class="switch tm-consent"><input id="tmBound" type="checkbox">我已核对游戏规则并绑定专用截图键，同意定时触发和自动回收定位图</label>
+        <button class="primary" id="tmStart" disabled>开始自动上传</button>
+        <small id="tmHelp">请先开启队友位置。只看队友无需设置上传。</small>
+        <p role="status" id="tmStatus"></p>
+        <div id="tmStats" hidden></div>
+      </section>
+      <details>
+        <summary>本地验证截图文件名</summary>
+        <small>只解析文本，不访问文件、不上传、不删除。</small>
+        <input id="tmFilename" aria-label="截图文件名" type="text" autocomplete="off" maxlength="240" placeholder="粘贴完整的 PNG 文件名">
+        <div class="row"><button id="tmFill">填入公开样例</button><button id="tmParse">解析位置</button></div>
+        <div id="tmParsing" role="status"></div>
+      </details>
+    </aside>
+  </div>
+  <footer><span>时间表示上一次采样距今的秒数。移动后位置可能已改变。</span><span>关闭本功能不会退出房间或清空报点。</span></footer>
+</main>
+<div id="tmQuick" hidden><canvas id="tmSmall" aria-label="临时队友位置图"></canvas><div id="tmQuickText"></div></div>
+<dialog id="netRoom" aria-labelledby="netHeading">
+  <div class="titlebar"><h2 id="netHeading">小队房间</h2><button class="ghost" id="netClose" aria-label="关闭房间设置">×</button></div>
+  <div class="dialogMain">
+    <div id="netForm">
+      <p class="disclaimer">最多 5 人，每个人都能建房。进房不会截图、开麦或启动定位。</p>
+      <div class="tabs" role="group" aria-label="房间操作">
+        <button id="netCreate" aria-pressed="true">创建房间</button><button id="netJoin" aria-pressed="false">加入房间</button>
+      </div>
+      <form class="roomForm" id="netSubmit" autocomplete="off">
+        <label class="field">我的昵称<input type="text" id="netNick" maxlength="10" value="侦察员" required></label>
+        <label class="field" id="netTitleWrap">房间名称<input id="netTitle" type="text" maxlength="18" value="晚班小队"></label>
+        <label class="field" id="netKindWrap">联机方式<select id="netKind"><option value="remote">异地联机 · 邀请加入</option><option value="local">局域网 / 仅本机</option></select></label>
+        <label class="field" id="netIpWrap" hidden>房主地址<select id="netIp"></select></label>
+        <label class="field" id="netInviteWrap" hidden>房主发来的邀请串<input type="text" id="netInvite" maxlength="115" placeholder="粘贴完整邀请串"></label>
+        <label class="field" id="netMapWrap">初始地图，仅用于队友位置<select id="netMap"></select></label>
+        <label class="field">房间密码（可选）<input type="password" id="netPassword" placeholder="仅用于本房间" autocomplete="new-password" maxlength="48"></label>
+        <small id="netAbout"></small>
+        <button type="submit" class="primary" id="netGo">创建房间</button>
+        <button type="button" id="netCancel" hidden>取消连接</button>
+      </form>
+    </div>
+    <div id="netManage" hidden>
+      <div class="split"><h3 id="netRoomName"></h3><span class="faint" id="netCapacity"></span></div>
+      <div class="faint" id="netRoute" hidden></div>
+      <ul id="netMembers"></ul>
+      <div class="tm-fields" id="netOwner">
+        <label class="switch"><input type="checkbox" id="netLock">锁房</label>
+        <button id="netNewRound">更换地图 / 新一局</button>
+      </div>
+      <div class="tm-invite"><input type="text" id="netCode" aria-label="邀请串" readonly><button id="netCopy">复制邀请</button></div>
+      <small id="netHint"></small>
+      <div class="split tm-room-foot"><button id="netLeave">退出房间</button><button class="primary" id="netDone">完成</button></div>
+    </div>
+    <p role="status" id="netStatus"></p>
+  </div>
+</dialog>
+<dialog id="tmRound" aria-labelledby="tmRoundHeading">
+  <div class="titlebar"><h2 id="tmRoundHeading">开始新一局</h2><button class="ghost" id="tmRoundClose" aria-label="取消">×</button></div>
+  <div class="dialogMain"><label class="field">选择本局地图<select id="tmRoundMap"></select></label>
+  <p class="disclaimer">确认后清空全队的旧位置，停止上一局的定时上传。位置共享由每个人自行重新开始。</p>
+  <div class="split"><button id="tmRoundCancel">取消</button><button class="primary" id="tmRoundOK">开始新一局</button></div></div>
+</dialog>

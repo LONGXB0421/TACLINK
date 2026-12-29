@@ -1,0 +1,49 @@
+<section id="sourceBar" class="panel" aria-label="选择报点窗口" hidden>
+  <div class="pick-mode" role="group" aria-label="截图模式">
+    <button id="useEft" aria-pressed="true">塔科夫</button>
+    <button id="useWindow" aria-pressed="false">通用窗口</button>
+  </div>
+  <div class="pick-info">
+    <div><b id="sourceTitle">自动识别塔科夫</b><span id="sourceBadge" hidden></span></div>
+    <small id="sourceHint">只有游戏在前台时才响应报点键和口令。</small>
+  </div>
+  <div class="pick-buttons" id="sourceButtons" hidden>
+    <button id="pickSource">选择窗口</button>
+    <button class="ghost" id="freeSource" hidden>解除</button>
+  </div>
+</section>
+<dialog id="sourceDialog" aria-labelledby="pickTitle">
+  <div class="titlebar"><h2 id="pickTitle">选择报点窗口</h2><button class="ghost" id="pickClose" aria-label="关闭">×</button></div>
+  <div class="dialogMain">
+    <div class="pick-search"><input type="text" id="pickQuery" placeholder="搜索窗口标题或应用名" autocomplete="off" aria-label="筛选窗口"><button id="pickRefresh">刷新</button></div>
+    <div id="pickList" aria-label="可用窗口"></div>
+    <p id="pickStatus" role="status"></p>
+    <small>仅在此窗口处于前台时工作。浏览器在同一窗口内切换标签页也会改变截图内容，请检查当前页面。选择窗口本身不会截图。</small>
+    <div class="split"><button id="pickCancel">取消</button><button class="primary" id="pickConfirm" disabled>使用所选窗口</button></div>
+  </div>
+</dialog>
+<dialog id="placeDialog" aria-labelledby="placeTitle">
+  <div class="titlebar"><h2 id="placeTitle">调整报点小窗位置</h2><button class="ghost" id="placeClose" aria-label="关闭">×</button></div>
+  <div class="dialogMain">
+    <div class="split place-intro"><span>拖动小窗，或点击网格定位。方向键微调，按住 Shift 每次移动 10 像素。</span><small id="placeShape"></small></div>
+    <div id="placeViewport">
+      <div id="placeArea">
+        <div class="guideX"></div><div class="guideY"></div>
+        <span class="crosshair" aria-hidden="true">+</span>
+        <button type="button" id="placeTile" aria-label="移动预览小窗" aria-describedby="placePixels">
+          <canvas id="placePicture" width="480" height="270"></canvas><span class="box"></span><span class="place-stamp">我 · 0秒前</span>
+        </button>
+      </div>
+    </div>
+    <div id="placePresets">
+      <button data-preset="tl">左上</button><button data-preset="tr">右上</button><button data-preset="center">居中</button><button data-preset="bl">左下</button><button data-preset="br">右下</button>
+      <button type="button" id="placeZoom" aria-pressed="false">放大预览</button><span id="placePixels"></span>
+    </div>
+    <div class="axis-controls">
+      <label for="offsetX">横向</label><input id="slideX" type="range" min="0" max="10000" step="1" aria-label="横向位置"><input id="offsetX" type="number" min="0" max="100" step="0.01" inputmode="decimal"><span>%</span>
+      <label for="offsetY">纵向</label><input id="slideY" type="range" min="0" max="10000" step="1" aria-label="纵向位置"><input id="offsetY" type="number" min="0" max="100" step="0.01" inputmode="decimal"><span>%</span>
+    </div>
+    <small id="placeHelp">横向从左到右、纵向从上到下。100% 表示贴边。普通和放大共用位置，预览使用示例图。</small>
+    <div class="split"><button id="placeCancel">取消</button><div class="row"><button id="placeApply">应用</button><button class="primary" id="placeSave">应用并保存</button></div></div>
+  </div>
+</dialog>

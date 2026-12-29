@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.ico binary
+*.png binary
+*.dll binary
+*.exe binary
+*.zip binary
+/源码/peerjs.min.js -text
+/运行库/*.txt -text -whitespace

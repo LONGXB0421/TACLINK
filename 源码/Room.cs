@@ -1,0 +1,297 @@
+using System;
+using System.IO;
+using System.Text;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Authentication;
+using System.Linq;
+using System.Collections.Generic;
+using System.Threading;
+using System.Diagnostics;
+
+namespace Squad {
+    internal static class Net {
+        public static bool Private(IPAddress ip){
+            if(ip.AddressFamily!=AddressFamily.InterNetwork)return false;
+            var b=ip.GetAddressBytes();
+            return IPAddress.IsLoopback(ip)||b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31||b[0]==100&&b[1]>=64&&b[1]<=127;
+        }
+        public static string[] Addresses(){
+            var a=new List<string>{"127.0.0.1"};
+            try{
+                foreach(var ni in NetworkInterface.GetAllNetworkInterfaces()){
+                    if(ni.OperationalStatus!=OperationalStatus.Up)continue;
+                    foreach(var u in ni.GetIPProperties().UnicastAddresses)
+                        if(Private(u.Address)&&!a.Contains(u.Address.ToString()))a.Add(u.Address.ToString());
+                }
+            }catch(NetworkInformationException){}
+            return a.ToArray();
+        }
+        public static byte[] Random(int count){
+            var bytes=new byte[count];
+            using(var rng=RandomNumberGenerator.Create())rng.GetBytes(bytes);
+            return bytes;
+        }
+        public static string Pin(X509Certificate cert){
+            using(var hash=SHA256.Create())return Convert.ToBase64String(hash.ComputeHash(cert.GetRawCertData())).TrimEnd('=').Replace('+','-').Replace('/','_');
+        }
+        public static X509Certificate2 Certificate(){
+            // Never add this short-lived certificate to a trusted root store.
+            using(var rsa=new RSACng(2048)){
+                var req=new CertificateRequest("CN=SquadLocal",rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
+                req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false,false,0,true));
+                var secret=Convert.ToBase64String(Random(24));
+                using(var raw=req.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-2),DateTimeOffset.UtcNow.AddDays(2)))
+                    return new X509Certificate2(raw.Export(X509ContentType.Pfx,secret),secret,X509KeyStorageFlags.UserKeySet);
+            }
+        }
+    }
+
+    internal sealed class Link:IDisposable {
+        readonly TcpClient socket;
+        readonly SslStream tls;
+        readonly Stream transport;
+        readonly object sync=new object();
+        volatile bool closed;
+        public int Slot;
+        public bool Enabled;
+        public bool Reports;
+        public bool LocalPreview;
+        public long LastReport=-500;
+        public int Published;
+        public string Nick;
+        public long LastPoint;
+        public long LastCmd;
+        public int Cmds;
+        public int LastSeq=-1;
+        public Link(TcpClient client,string pin):this(client.GetStream(),pin){
+            socket=client;client.NoDelay=true;
+        }
+        public Link(Stream stream,string pin){
+            transport=stream;stream.ReadTimeout=9000;stream.WriteTimeout=3500;
+            if(pin==null)tls=new SslStream(stream,false);
+            else tls=new SslStream(stream,false,
+                (sender,cert,chain,errors)=>cert!=null&&Net.Pin(cert)==pin);
+        }
+        public void ServerHello(X509Certificate2 cert){tls.AuthenticateAsServer(cert,false,SslProtocols.Tls12,false);}
+        public void ClientHello(){tls.AuthenticateAsClient("SquadLocal",null,SslProtocols.Tls12,false);}
+        public void Ready(){transport.ReadTimeout=75000;}
+        public void Write(byte[] bytes){
+            int n=bytes.Length;if(n<1||n>ReportPacket.Max)throw new InvalidDataException();
+            var frame=new byte[n+2];frame[0]=(byte)n;frame[1]=(byte)(n>>8);
+            Buffer.BlockCopy(bytes,0,frame,2,n);
+            lock(sync){
+                if(closed)throw new IOException("连接已关闭");
+                tls.Write(frame,0,frame.Length);
+            }
+        }
+        public void Send(object obj){Write(Encoding.UTF8.GetBytes(Data.Json(obj)));}
+        public bool TrySend(object obj){
+            try{Send(obj);return true;}catch{Dispose();return false;}
+        }
+        public byte[] Read(int max=ReportPacket.Max){
+            int l=tls.ReadByte(),h=tls.ReadByte();
+            if(l<0||h<0)throw new EndOfStreamException();
+            int n=l+(h<<8);
+            if(n==0||n>max)throw new InvalidDataException("数据帧超出限制");
+            byte[] body=new byte[n];int pos=0;
+            while(pos<n){int got=tls.Read(body,pos,n-pos);if(got<1)throw new EndOfStreamException();pos+=got;}
+            return body;
+        }
+        public Dictionary<string,object> ReadJson(int max=1024){return Data.Parse(Encoding.UTF8.GetString(Read(max)));}
+        public void Dispose(){
+            if(closed)return;closed=true;
+            try{transport.Close();}catch{}try{tls.Dispose();}catch{}
+            if(socket!=null)try{socket.Close();}catch{}
+        }
+    }
+
+    internal sealed class RoomHost:IDisposable {
+        readonly object gate=new object();
+        readonly List<Link> users=new List<Link>();
+        readonly TcpListener listener;
+        readonly X509Certificate2 cert;
+        readonly string title;
+        readonly string admin=Convert.ToBase64String(Net.Random(24));
+        readonly byte[] salt=Net.Random(24);
+        readonly byte[] secret;
+        readonly Stopwatch clock=Stopwatch.StartNew();
+        readonly Dictionary<string,Queue<long>> attempts=new Dictionary<string,Queue<long>>();
+        int map,epoch=1,waiting;
+        bool locked;
+        volatile bool closed;
+        public readonly string Invite;
+        public string HostToken{get{return admin;}}
+        static void Background(ThreadStart work){new Thread(work){IsBackground=true}.Start();}
+        public RoomHost(string ip,string name,int chosenMap,string password){
+            if(!Data.MapOK(chosenMap)||!Net.Addresses().Contains(ip)||password.Length>48)throw new InvalidDataException("请核对地图、网卡和密码");
+            title=Data.Limit(name,18);map=chosenMap;
+            secret=Hash(password);
+            cert=Net.Certificate();
+            listener=new TcpListener(IPAddress.Parse(ip),0);
+            try{
+                listener.Start(10);
+                Invite="T1/"+ip+"/"+((IPEndPoint)listener.LocalEndpoint).Port+"/"+Net.Pin(cert);
+                Background(Accept);
+            }catch{cert.Dispose();throw;}
+        }
+        byte[] Hash(string pass){
+            using(var kdf=new Rfc2898DeriveBytes(pass,salt,120000,HashAlgorithmName.SHA256))return kdf.GetBytes(32);
+        }
+        bool MatchPass(string supplied){
+            if(supplied.Length>48)return false;
+            byte[] attempt=Hash(supplied);int diff=0;
+            for(int i=0;i<secret.Length;i++)diff|=secret[i]^attempt[i];
+            return diff==0;
+        }
+        bool Permit(string ip){
+            lock(gate){
+                Queue<long> q;
+                if(!attempts.TryGetValue(ip,out q)){
+                    if(attempts.Count>512)return false;
+                    attempts.Add(ip,q=new Queue<long>());
+                }
+                while(q.Count>0&&clock.ElapsedMilliseconds-q.Peek()>60000)q.Dequeue();
+                if(q.Count>=15)return false;
+                q.Enqueue(clock.ElapsedMilliseconds);
+                return true;
+            }
+        }
+        void Accept(){
+            while(!closed){
+                try{
+                    TcpClient sock=listener.AcceptTcpClient();
+                    var ip=((IPEndPoint)sock.Client.RemoteEndPoint).Address;
+                    if(!Net.Private(ip)||waiting>=8||!Permit(ip.ToString())){sock.Close();continue;}
+                    Interlocked.Increment(ref waiting);
+                    Background(()=>Serve(sock));
+                }catch{if(!closed)Thread.Sleep(100);}
+            }
+        }
+        // Incoming data channels are admitted to the same authenticated room protocol.
+        public bool Admit(Stream channel){
+            if(closed||waiting>=8||!Permit("rtc"))return false;
+            Interlocked.Increment(ref waiting);
+            Background(()=>Serve(null,channel));return true;
+        }
+        object State(Link client){
+            return new{kind="roster",room=title,slot=client.Slot,map=map,epoch=epoch,locked=locked,
+                members=users.Select(u=>new{id=u.Slot,name=u.Nick,enabled=u.Enabled,reports=u.Reports}).ToArray()};
+        }
+        void Roster(){foreach(var c in users)c.TrySend(State(c));}
+        void ClearPoint(int id){foreach(var c in users)if(c.Enabled)c.TrySend(new{kind="withdraw",id=id});}
+        void Serve(TcpClient sock,Stream channel=null){
+            Link c=null;bool added=false;
+            try{
+                c=channel==null?new Link(sock,null):new Link(channel,null);c.ServerHello(cert);
+                var first=c.ReadJson();
+                if(first.Str("op")!="join")return;
+                string who=Data.Limit(first.Str("nickname"),10);
+                bool host=first.Str("admin")==admin;
+                bool verified=host||MatchPass(first.Str("password"));
+                lock(gate){
+                    if(closed)return;
+                    if(!verified||!host&&locked){c.TrySend(new{kind="error",message="密码不正确或房间已锁定"});return;}
+                    if(users.Count>=5||!host&&!users.Any(u=>u.Slot==1)){c.TrySend(new{kind="error",message="房间已满或已关闭"});return;}
+                    if(users.Any(u=>u.Nick==who||host&&u.Slot==1)){
+                        c.TrySend(new{kind="error",message="该昵称已被使用"});return;
+                    }
+                    c.Slot=host?1:Enumerable.Range(2,4).First(s=>users.All(u=>u.Slot!=s));
+                    c.Nick=who;users.Add(c);added=true;Interlocked.Decrement(ref waiting);
+                    c.Ready();Roster();
+                }
+                while(!closed){
+                    var buf=c.Read();
+                    lock(gate){
+                        if(closed||!users.Contains(c))return;
+                        if(buf[0]==0x50)ProcessPoint(c,buf);
+                        else if(buf[0]==0x52||buf[0]==0x55)Report(c,buf);
+                        else if(buf[0]==0x7b&&buf.Length<=640)Control(c,Data.Parse(Encoding.UTF8.GetString(buf)));
+                        else return;
+                    }
+                }
+            }catch(IOException){}catch(Exception){}finally{
+                if(!added)Interlocked.Decrement(ref waiting);
+                if(c!=null)c.Dispose();else if(sock!=null)sock.Close();else channel.Dispose();
+                if(added)lock(gate){
+                    if(users.Remove(c)&&!closed){
+                        if(c.Slot==1){foreach(var u in users)u.Dispose();}
+                        else{ClearPoint(c.Slot);Roster();}
+                    }
+                }
+            }
+        }
+        void ProcessPoint(Link c,byte[] buf){
+            if(!c.Enabled||!Fix.Valid(buf,map,epoch)||buf[1]!=0){c.TrySend(new{kind="rejected",message="位置共享未启用、地图不符或坐标无效"});return;}
+            int seq=Fix.Sequence(buf);
+            if(seq==c.LastSeq||c.LastPoint>0&&clock.ElapsedMilliseconds-c.LastPoint<500){
+                c.TrySend(new{kind="rejected",message="重复或过密的上传"});return;
+            }
+            c.LastSeq=seq;c.LastPoint=clock.ElapsedMilliseconds;
+            buf[1]=(byte)c.Slot;
+            // This packet only contains the location. A report is a separate opt-in channel.
+            foreach(var u in users){
+                if(u!=c&&u.Enabled){try{u.Write(buf);}catch{u.Dispose();}}
+            }
+            c.Write(new byte[]{0x41,(byte)seq,(byte)(seq>>8),(byte)epoch});
+        }
+        void Report(Link source,byte[] packet){
+            if(!source.Reports||!ReportPacket.Valid(packet)||packet[1]!=0)return;
+            if(packet[0]==0x52){
+                long now=clock.ElapsedMilliseconds;
+                if(now-source.LastReport<240||ReportPacket.Number(packet)==source.Published){
+                    if(source.LocalPreview)source.TrySend(new{kind="reportAck",id=ReportPacket.Number(packet),count=-1});
+                    return;
+                }
+                source.LastReport=now;source.Published=ReportPacket.Number(packet);
+            }else{
+                if(source.Published!=ReportPacket.Number(packet))return;
+                source.Published=0;
+            }
+            packet[1]=(byte)source.Slot;
+            // A sender that already has the encoded image only needs a small receipt.
+            // A previous client still expects the JPEG. Undo always reaches both sides.
+            bool receipt=source.LocalPreview&&packet[0]==0x52;
+            int written=0;
+            foreach(var u in users){
+                if(u==source||!u.Reports)continue;
+                try{u.Write(packet);written++;}catch{u.Dispose();}
+            }
+            if(receipt)source.TrySend(new{kind="reportAck",id=ReportPacket.Number(packet),count=written});
+            else source.Write(packet);
+        }
+        void Control(Link c,Dictionary<string,object> obj){
+            var now=clock.ElapsedMilliseconds;
+            if(now-c.LastCmd>1000){c.LastCmd=now;c.Cmds=0;}
+            if(++c.Cmds>18){c.Dispose();return;}
+            string op=obj.Str("op");
+            if(op=="ping"){c.Send(new{kind="pong"});return;}
+            if(op=="enable"){c.Enabled=obj.Flag("value");if(!c.Enabled)ClearPoint(c.Slot);Roster();return;}
+            if(op=="clear"){if(c.Enabled)ClearPoint(c.Slot);return;}
+            if(op=="reports"){
+                c.Reports=obj.Flag("value");c.LocalPreview=c.Reports&&obj.Flag("localPreview");
+                if(!c.Reports)c.Published=0;Roster();return;
+            }
+            if(c.Slot!=1)return;
+            if(op=="lock")locked=obj.Flag("value");
+            else if(op=="kick"){
+                var member=users.FirstOrDefault(u=>u.Slot==obj.Num("id")&&u.Slot!=1);
+                if(member!=null){member.Dispose();users.Remove(member);ClearPoint(member.Slot);}
+            }else if(op=="map"&&Data.MapOK(obj.Num("id"))){
+                map=obj.Num("id");epoch=epoch==255?1:epoch+1;
+                foreach(var u in users)u.LastSeq=-1;
+            }else return;
+            Roster();
+        }
+        public void Dispose(){
+            if(closed)return;closed=true;
+            try{listener.Stop();}catch{}
+            lock(gate){foreach(var c in users)c.Dispose();users.Clear();}
+            cert.Dispose();
+        }
+    }
+}
