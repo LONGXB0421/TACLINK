@@ -59,7 +59,7 @@ namespace Squad {
         volatile bool closed;
         public int Slot;
         public bool Enabled;
-        public bool Reports;
+        public bool Reports,Detail;
         public bool LocalPreview;
         public long LastReport=-500;
         public int Published;
@@ -179,7 +179,7 @@ namespace Squad {
             Background(()=>Serve(null,channel));return true;
         }
         object State(Link client){
-            return new{kind="roster",room=title,slot=client.Slot,map=map,epoch=epoch,locked=locked,
+            return new{kind="roster",room=title,slot=client.Slot,map=map,epoch=epoch,locked=locked,detail=users.All(u=>u.Detail),
                 members=users.Select(u=>new{id=u.Slot,name=u.Nick,enabled=u.Enabled,reports=u.Reports}).ToArray()};
         }
         void Roster(){foreach(var c in users)c.TrySend(State(c));}
@@ -201,7 +201,7 @@ namespace Squad {
                         c.TrySend(new{kind="error",message="该昵称已被使用"});return;
                     }
                     c.Slot=host?1:Enumerable.Range(2,4).First(s=>users.All(u=>u.Slot!=s));
-                    c.Nick=who;users.Add(c);added=true;Interlocked.Decrement(ref waiting);
+                    c.Nick=who;c.Detail=first.Flag("detail");users.Add(c);added=true;Interlocked.Decrement(ref waiting);
                     c.Ready();Roster();
                 }
                 while(!closed){

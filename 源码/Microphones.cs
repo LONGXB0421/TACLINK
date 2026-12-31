@@ -9,7 +9,16 @@ using System.Threading;
 // Only physical recording endpoints are offered. No default device or loopback capture.
 namespace Squad {
     internal sealed class LocalMic {
-        public readonly string Key=Guid.NewGuid().ToString("N");
+        // Re-enumeration and restarts preserve the same capture endpoint. Neither
+        // its Windows address nor the human-readable name goes into preferences.
+        public string Key{
+            get{
+                using(var hash=System.Security.Cryptography.SHA256.Create()){
+                    var raw=Encoding.UTF8.GetBytes("TACLINK/recording/1\0"+Form+"\0"+Parent+"\0"+Id);
+                    return BitConverter.ToString(hash.ComputeHash(raw)).Replace("-","").ToLowerInvariant();
+                }
+            }
+        }
         public string Id,Name,Parent;
         public uint Form;
         internal bool Matches(LocalMic other){
@@ -98,7 +107,14 @@ namespace Squad {
                 }
             }finally{Release(list);Release(devs);}
         }
+#if APP_TESTS
+        internal static List<LocalMic> Fixtures=null;
+        internal static Action<LocalMic,PcmInput,Action> TestInput=null;
+#endif
         public static List<LocalMic> Choices(){
+#if APP_TESTS
+            if(Fixtures!=null)return Fixtures.Where(m=>Allowed(true,m.Form,m.Name,m.Parent)).ToList();
+#endif
             var result=new List<LocalMic>();
             Walk((m,d)=>{if(Allowed(true,m.Form,m.Name,m.Parent))result.Add(m);return false;});
             return result;
@@ -127,12 +143,14 @@ namespace Squad {
         // Keep all WASAPI calls on one thread. Re-enumerate and match the exact selected endpoint.
         public static void Run(LocalMic selected,PcmInput stream,Action ready){
 #if APP_TESTS
+            var fixture=TestInput;
+            if(fixture!=null&&Fixtures!=null&&Fixtures.Any(m=>m.Matches(selected))){fixture(selected,stream,ready);return;}
             throw new InvalidOperationException("验证程序不会启动真实麦克风");
 #else
             bool found=false;
             Walk((m,d)=>{
                 if(!m.Matches(selected)||!Allowed(true,m.Form,m.Name,m.Parent))return false;
-                found=true;Record(d,stream,ready);return true;
+                found=true;if(!stream.Ended)Record(d,stream,ready);return true;
             });
             if(!found)throw new InvalidOperationException("麦克风已断开或无法确认来源，请刷新后重选。");
 #endif
@@ -203,7 +221,7 @@ namespace Squad {
             }
         }
         public override int Read(byte[] b,int offset,int count){
-            // A short read is interpreted as end-of-stream by the speech recognizer.
+            // The voice detector works on fixed blocks. End() always takes precedence.
             int total=0;
             while(total<count&&!ended){
                 int n=ReadSome(b,offset+total,count-total);

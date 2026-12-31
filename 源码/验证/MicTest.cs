@@ -33,28 +33,116 @@ namespace Squad{
             pipe.End();pipe.Push(bytes,4);
             Check(pipe.Read(data,0,1)==0,"断开后不再读取残留数据");
         }
-        int hits=0,stops=0;
-        using(var pipe=new PcmInput())
-        using(var recog=new SpeechTrigger("报点，看这里",55,()=>Interlocked.Increment(ref hits)))
-        using(var target=new MemoryStream())
-        using(var speaker=new SpeechSynthesizer()){
-            var v=speaker.GetInstalledVoices().FirstOrDefault(m=>m.Enabled&&m.VoiceInfo.Culture.Name=="zh-CN");
-            if(v==null){Console.WriteLine("SKIP no local zh-CN TTS");return;}
-            speaker.SelectVoice(v.VoiceInfo.Name);
-            speaker.SetOutputToAudioStream(target,new SpeechAudioFormatInfo(16000,AudioBitsPerSample.Sixteen,AudioChannel.Mono));
-            speaker.Speak("报点");speaker.SetOutputToNull();
-            var voice=target.ToArray();
-            recog.TestPcm(pipe,reason=>Interlocked.Increment(ref stops));
-            var samples=new byte[640];
-            for(int i=-6400;i<voice.Length+26000;i+=samples.Length){
-                Array.Clear(samples,0,samples.Length);
-                if(i>=0&&i<voice.Length)Buffer.BlockCopy(voice,i,samples,0,Math.Min(voice.Length-i,samples.Length));
-                pipe.Push(samples,samples.Length);Thread.Sleep(20);
+        Check(a.Key==new LocalMic{Id="one",Parent="USB",Form=4,Name="renamed"}.Key&&a.Key!=b.Key,"相同来源标识稳定，同名设备仍能区分");
+        var words=new[]{"慢点","小心点","等等我","跑快点","我在楼上","前面有人","有人吗","他在那边","没看到","看到了","往左边","靠右边","后面","在这里","我在这里","看一下","你看那边","我没子弹","有脚步","别开枪","我去换弹","我来架枪","撤离了","打中了","等一下","这里有人","我倒了","这边安全","好","收到"};
+        using(var synth=new SpeechSynthesizer()){
+            var installed=synth.GetInstalledVoices().Where(x=>x.Enabled&&x.VoiceInfo.Culture.Name=="zh-CN").ToList();
+            if(installed.Count==0){Console.WriteLine("SKIP no zh-CN TTS for test audio");return;}
+            synth.SelectVoice((installed.FirstOrDefault(v=>v.VoiceInfo.Name=="Microsoft Huihui Desktop")??installed.First()).VoiceInfo.Name);
+            foreach(string phrase in new[]{"报点，看这里","红框标记"}){
+                int positives=0,wrong=0;
+                var options=Config(a.Key,phrase,false,false);
+                var hits=new System.Collections.Generic.List<string>();
+                using(var engine=new VoiceEngine(options,ev=>{if(ev.Kind=="hit")hits.Add(ev.Word);})){
+                    foreach(int rate in new[]{0,3}){
+                        synth.Rate=rate;
+                        foreach(string sample in words){
+                            hits.Clear();Feed(engine,Speak(synth,sample));wrong+=hits.Count;
+                        }
+                        foreach(string sample in options.Words){
+                            hits.Clear();Feed(engine,Speak(synth,sample));
+                            if(hits.Count==1&&hits[0]==sample)positives++;
+                        }
+                    }
+                    Console.WriteLine(phrase+"   chat false "+wrong+"/60   hits "+positives+"/"+(options.Words.Length*2));
+                    Check(wrong==0&&positives==options.Words.Length*2,"两种语速中文正反例 "+phrase);
+                    synth.Rate=0;
+                    foreach(string near in new[]{"别报点","不用报点","红框标志","我在这里"}){
+                        hits.Clear();Feed(engine,Speak(synth,near));Check(hits.Count==0,"近音或否定语句过滤 "+near);
+                    }
+                    hits.Clear();Feed(engine,new byte[64000]);Check(hits.Count==0,"静音不报点");
+                    var noise=new byte[32000];new Random(13).NextBytes(noise);Feed(engine,noise);
+                    Check(hits.Count==0,"独立白噪声不报点");
+                }
             }
-            Check(pipe.Position>=voice.Length&&recog.Listening&&stops==0,"短块输入不会被识别为流结束");
-            Check(hits==1,"内存合成口令完整通过 Windows 识别一次，无真实麦克风");
-            pipe.End();
-            Check(SpinWait.SpinUntil(()=>stops>0,3000)&&stops==1&&!recog.Listening,"设备流结束即停用，未切换到其他麦克风");
+            ChatInNoise(synth,a.Key);
+            float[] created=null;int best=0;
+            using(var engine=new VoiceEngine(Config(a.Key,"红框标记",true,false),ev=>{
+                if(ev.Kind=="calibrated"){created=ev.Enrollment;best=ev.Level;}
+                if(ev.Kind=="hit")throw new Exception("校准误触发报点");
+            })){
+                foreach(var s in new[]{"红框标记","红框标记","红框标记","我在这里","后面还有人"})Feed(engine,Speak(synth,s));
+                Check(engine.Complete&&best>=10&&best<=55&&created!=null,"三次口令和两句普通说话，得到本机门槛与声纹");
+            }
+            try{
+                LocalVoiceProfile.Save(a.Key,created);
+                Check(LocalVoiceProfile.Load(b.Key)==null&&SpeakerFilter.Similarity(created,LocalVoiceProfile.Load(a.Key))>.99,"本机加密特征仅供原设备使用");
+                Check(!Encoding.ASCII.GetString(File.ReadAllBytes(LocalVoiceProfile.FileName)).Contains(a.Key),"声纹未以明文保存");
+                int matched=0;
+                using(var engine=new VoiceEngine(Config(a.Key,"红框标记",false,true),ev=>{if(ev.Kind=="hit")matched++;})){
+                    Feed(engine,Speak(synth,"红框标记"));Check(matched==1,"相同合成声线通过口令与声纹检查");
+                }
+                for(int i=0;i<created.Length;i++)created[i]=-created[i];
+                LocalVoiceProfile.Save(a.Key,created);
+                using(var engine=new VoiceEngine(Config(a.Key,"红框标记",false,true),ev=>{if(ev.Kind=="hit")matched++;})){
+                    Feed(engine,Speak(synth,"红框标记"));Check(matched==1,"不匹配向量被拦截");
+                }
+            }finally{LocalVoiceProfile.Forget();}
+            Check(!File.Exists(LocalVoiceProfile.FileName),"可清除声纹模板");
+        }
+        bool invalid=false;
+        try{Config(a.Key,"one,@#bad",false,false);}catch(InvalidOperationException){invalid=true;}
+        Check(invalid,"在调用原生模型之前拦截无效口令");
+    }
+    // Additional utterances held apart from the common-call tests. Fixed noise seed,
+    // target SNR relative to full-utterance RMS including the TTS pauses.
+    static void ChatInNoise(SpeechSynthesizer synth,string key){
+        var calls=new[]{"我去楼梯口","二楼窗户有人","看右边那栋楼","左侧车库","后面是自己人","我在换弹匣","开门的是我","标一下位置","红色仓库","往前走两步","能看到目标吗","红色背包","听到脚步了","有人在楼顶","从后门绕过去"};
+        int falseHits=0,matches=0;
+        var rng=new Random(309);
+        using(var detector=new VoiceEngine(Config(key,"红框标记",false,false),ev=>{
+            if(ev.Kind=="hit")matches++;
+        })){
+            int wanted=0;
+            foreach(int speed in new[]{-2,1,4}){
+                synth.Rate=speed;
+                foreach(string sample in calls.Concat(new[]{"红框标记"})){
+                    var pcm=Speak(synth,sample);
+                    double sq=0;
+                    for(int i=0;i<pcm.Length;i+=2){double x=BitConverter.ToInt16(pcm,i);sq+=x*x;}
+                    double amplitude=Math.Sqrt(6*sq/pcm.Length)*Math.Pow(10,-16/20.0);
+                    for(int i=0;i<pcm.Length;i+=2){
+                        double x=BitConverter.ToInt16(pcm,i)+amplitude*(rng.NextDouble()*2-1);
+                        short y=(short)Math.Max(short.MinValue,Math.Min(short.MaxValue,x));
+                        pcm[i]=(byte)y;pcm[i+1]=(byte)(y>>8);
+                    }
+                    matches=0;Feed(detector,pcm);
+                    if(sample=="红框标记")wanted+=matches==1?1:0;
+                    else falseHits+=matches;
+                }
+            }
+            synth.Rate=0;
+            Console.WriteLine("16 dB SNR, 3 TTS rates, chat hits "+falseHits+"/45, keyword hits "+wanted+"/3");
+            Check(falseHits==0&&wanted==3,"人工叠加噪声下的独立中文语句和口令");
+        }
+    }
+    static VoiceOptions Config(string id,string words,bool calibrate,bool verify){
+        return VoiceOptions.Read(new System.Collections.Generic.Dictionary<string,object>{
+            {"words",words},{"strictness",25},{"verifySpeaker",verify},{"enroll",calibrate}},id,calibrate);
+    }
+    static byte[] Speak(SpeechSynthesizer synth,string line){
+        using(var ms=new MemoryStream()){
+            synth.SetOutputToAudioStream(ms,new SpeechAudioFormatInfo(16000,AudioBitsPerSample.Sixteen,AudioChannel.Mono));
+            synth.Speak(line);synth.SetOutputToNull();return ms.ToArray();
+        }
+    }
+    static void Feed(VoiceEngine engine,byte[] voice){
+        float[] x=new float[512];
+        for(int i=-10240;i<voice.Length+24576;i+=1024){
+            for(int j=0;j<512;j++){
+                int p=i+2*j;x[j]=p>=0&&p+1<voice.Length?BitConverter.ToInt16(voice,p)/32768f:0;
+            }
+            engine.Accept(x);
         }
     }
  }

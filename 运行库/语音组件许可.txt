@@ -1,0 +1,31 @@
+TACLINK v1.3.0 语音组件与模型
+
+sherpa-onnx 1.12.40 (k2-fsa, Apache-2.0) · CPU runtime, Windows x64
+https://github.com/k2-fsa/sherpa-onnx/tree/v1.12.40
+https://www.nuget.org/packages/org.k2fsa.sherpa.onnx.runtime.win-x64/1.12.40
+https://github.com/k2-fsa/sherpa-onnx/blob/v1.12.40/sherpa-onnx/c-api/c-api.h
+原生接口按此版本 C API 实现，配置使用 UTF-8。Apache-2.0 正文见 SHERPA-LICENSE.txt。
+
+KWS Zipformer zh-en 3M 2025-12-20 · Apache-2.0 · k2-fsa / sherpa-onnx
+https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2
+https://github.com/k2-fsa/sherpa-onnx/issues/3802#issuecomment-7663255872
+选用 8 帧分块、int8 encoder / joiner、原始 decoder、tokens.txt，文件仅重命名。
+
+CAMPPlus 中文声纹模型 · Apache-2.0 · ModelScope, 3D-Speaker
+https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common
+https://github.com/modelscope/3D-Speaker
+https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx
+
+Silero VAD · Silero Team (MIT)
+https://github.com/snakers4/silero-vad
+https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+
+普通话读音表由 pypinyin 0.55.0 生成并筛选 (MIT)
+https://github.com/mozillazg/python-pinyin
+https://github.com/mozillazg/pinyin-data
+
+ONNX Runtime 1.24.4 · Microsoft (MIT)
+https://github.com/microsoft/onnxruntime/tree/v1.24.4
+
+各文件 SHA-256 及原始下载地址见源码 voice-models.json。
+

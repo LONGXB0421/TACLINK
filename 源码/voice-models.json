@@ -1,0 +1,70 @@
+[
+  {
+    "name": "org.k2fsa.sherpa.onnx.runtime.win-x64.nupkg",
+    "url": "https://api.nuget.org/v3-flatcontainer/org.k2fsa.sherpa.onnx.runtime.win-x64/1.12.40/org.k2fsa.sherpa.onnx.runtime.win-x64.1.12.40.nupkg",
+    "sha256": "2ab07f7803db2ca063a76baf8988779feb38a126540c244bbba38142fc152925",
+    "items": [
+      {
+        "member": "runtimes/win-x64/native/onnxruntime.dll",
+        "name": "onnxruntime.dll",
+        "sha256": "756c938b0f2d14c45c7ad469c6429041d7e905ee6c6ad6049aa67ce937567e97"
+      },
+      {
+        "member": "runtimes/win-x64/native/sherpa-onnx-c-api.dll",
+        "name": "sherpa-onnx-c-api.dll",
+        "sha256": "a0e5d20e0e2a358d54ac59d30b08163985644ee9055c99df03a15b27684f43b6"
+      }
+    ]
+  },
+  {
+    "name": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2",
+    "sha256": "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6",
+    "items": [
+      {
+        "member": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/encoder-epoch-13-avg-2-chunk-8-left-64.int8.onnx",
+        "name": "encoder.onnx",
+        "sha256": "2ca84d6bfe73e1ea3c9c49f600f7cad1c9ddd423c53c906b8bfe802444dd78d5"
+      },
+      {
+        "member": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/decoder-epoch-13-avg-2-chunk-8-left-64.onnx",
+        "name": "decoder.onnx",
+        "sha256": "63a22dd60f40fff082ac3e09afa507f6787da36df76ded2fbe145fa233e22c21"
+      },
+      {
+        "member": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/joiner-epoch-13-avg-2-chunk-8-left-64.int8.onnx",
+        "name": "joiner.onnx",
+        "sha256": "190d4067b4cc20b72a42a1916e69d92052000fb7051a427ebb1bc72a69207dc1"
+      },
+      {
+        "member": "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/tokens.txt",
+        "name": "tokens.txt",
+        "sha256": "2d3f32311f9b692b964da3c90e830258d3e78e013cb0c992dbfb15cd5a1a71b0"
+      }
+    ]
+  },
+  {
+    "name": "silero_vad.onnx",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+    "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    "items": [
+      {
+        "member": "silero_vad.onnx",
+        "name": "vad.onnx",
+        "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+      }
+    ]
+  },
+  {
+    "name": "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+    "sha256": "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25",
+    "items": [
+      {
+        "member": "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+        "name": "speaker.onnx",
+        "sha256": "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"
+      }
+    ]
+  }
+]

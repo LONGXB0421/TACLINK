@@ -72,7 +72,8 @@ namespace Squad {
         }
         public static string Notices(){
             return "PeerJS 1.5.5\n"+Data.Resource("PeerLicense")+"\n地图数据 · tarkov.dev\n"+Data.Resource("MapLicense")+
-                "\nMicrosoft WebView2 1.0.4443.33\n"+Data.Resource("WVLicense")+"\n"+Data.Resource("WVNotice");
+                "\nMicrosoft WebView2 1.0.4443.33\n"+Data.Resource("WVLicense")+"\n"+Data.Resource("WVNotice")+"\n"+
+                String.Join("\n",new[]{"语音组件许可","SHERPA-LICENSE","PYPINYIN-LICENSE","SILERO-LICENSE","ONNXRUNTIME-LICENSE","ONNXRUNTIME-NOTICES"}.Select(Data.Resource));
         }
     }
 }

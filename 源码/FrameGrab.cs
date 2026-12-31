@@ -81,78 +81,158 @@ namespace Squad {
             try{return (GraphicsCaptureItem)Marshal.GetObjectForIUnknown(item);}
             finally{if(item!=IntPtr.Zero)Marshal.Release(item);}
         }
-        public static byte[] Take(IntPtr game,Func<bool> current){
+        [ComImport,Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IBufferBytes { void GetBuffer(out IntPtr data,out uint capacity); }
+        static readonly object gpu=new object();
+        static IDirect3DDevice shared;
+        static IDirect3DDevice Device(){
+            if(shared==null)shared=CreateDevice();
+            return shared;
+        }
+        // Only initialise D3D, never capture or bind a window during warm-up.
+        internal static void Warm(){
+            lock(gpu){try{Device();}catch{}}
+        }
+        internal static void Release(){
+            lock(gpu){var d=shared;shared=null;if(d!=null)try{d.Dispose();}catch{}}
+        }
+        public static byte[] Take(IntPtr game,Func<bool> current,bool detail=false){
             if(game==IntPtr.Zero||!current()||game!=ForegroundGame.Window())return null;
-            var bytes=OneWindow(game,()=>current()&&ForegroundGame.Active()==game);
+            var bytes=OneWindow(game,()=>current()&&ForegroundGame.Active()==game,null,detail);
             return current()&&game==ForegroundGame.Window()?bytes:null;
         }
 #if APP_TESTS
-        internal static byte[] TestOnlyWindow(IntPtr test){return OneWindow(test,()=>true);}
+        internal static int MappedFrames;
+        internal static byte[] TestOnlyWindow(IntPtr test,bool detail=false){return OneWindow(test,()=>true,null,detail);}
 #endif
-        internal static byte[] TakeSelected(GraphicsCaptureItem selected,Func<bool> current){
+        internal static byte[] TakeSelected(GraphicsCaptureItem selected,Func<bool> current,bool detail=false){
             if(selected==null||!current())return null;
-            var picture=OneWindow(IntPtr.Zero,current,selected);
+            var picture=OneWindow(IntPtr.Zero,current,selected,detail);
             return current()?picture:null;
         }
-        static byte[] OneWindow(IntPtr hwnd,Func<bool> current,GraphicsCaptureItem selected=null){
+        static byte[] OneWindow(IntPtr hwnd,Func<bool> current,GraphicsCaptureItem selected,bool detail){
             if(!GraphicsCaptureSession.IsSupported())throw new NotSupportedException("系统不支持单窗口采集");
             var item=selected??Item(hwnd);
-            if(item.Size.Width<280||item.Size.Height<160||(long)item.Size.Width*item.Size.Height>17000000)return null;
-            using(var device=CreateDevice())
-            using(var frames=Direct3D11CaptureFramePool.CreateFreeThreaded(device,DirectXPixelFormat.B8G8R8A8UIntNormalized,1,item.Size))
-            using(var session=frames.CreateCaptureSession(item)){
+            var size=item.Size;
+            if(size.Width<280||size.Height<160||(long)size.Width*size.Height>17000000)return null;
+            lock(gpu){
                 if(!current())return null;
-                var time=Stopwatch.StartNew();
-                session.StartCapture();
-                while(time.ElapsedMilliseconds<900&&current()){
-                    using(var frame=frames.TryGetNextFrame()){
-                        if(frame==null){Thread.Sleep(3);continue;}
-                        if(frame.ContentSize.Width!=item.Size.Width||frame.ContentSize.Height!=item.Size.Height||!current())return null;
-                        var work=SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
-                        while(work.Status==Windows.Foundation.AsyncStatus.Started){
-                            if(!current()||time.ElapsedMilliseconds>1350){work.Cancel();return null;}
-                            Thread.Sleep(2);
-                        }
-                        using(var surface=work.GetResults()){
-                            int w=surface.PixelWidth,h=surface.PixelHeight;
-                            if(w!=item.Size.Width||h!=item.Size.Height||surface.BitmapPixelFormat!=BitmapPixelFormat.Bgra8||!current())return null;
-                            var buffer=new Windows.Storage.Streams.Buffer((uint)(w*h*4));
-                            surface.CopyToBuffer(buffer);
-                            byte[] bytes=new byte[w*h*4];
-                            using(var reader=Windows.Storage.Streams.DataReader.FromBuffer(buffer))reader.ReadBytes(bytes);
-                            if(!current())return null;
-                            var pins=GCHandle.Alloc(bytes,GCHandleType.Pinned);
-                            try{
-                                using(var bmp=new Bitmap(w,h,w*4,PixelFormat.Format32bppRgb,pins.AddrOfPinnedObject()))return Shrink(bmp);
-                            }finally{pins.Free();}
-                        }
+                try{
+                    using(var frames=Direct3D11CaptureFramePool.CreateFreeThreaded(Device(),DirectXPixelFormat.B8G8R8A8UIntNormalized,1,size))
+                    using(var session=frames.CreateCaptureSession(item))
+                    using(var ready=new AutoResetEvent(false)){
+                        if(!current())return null;
+                        Windows.Foundation.TypedEventHandler<Direct3D11CaptureFramePool,object> arrived=(s,e)=>{
+                            try{ready.Set();}catch(ObjectDisposedException){}
+                        };
+                        frames.FrameArrived+=arrived;
+                        try{
+                            var time=Stopwatch.StartNew();
+                            session.StartCapture();
+                            while(time.ElapsedMilliseconds<900&&current()){
+                                if(!ready.WaitOne(24))continue;
+                                using(var frame=frames.TryGetNextFrame()){
+                                    if(frame==null)continue;
+                                    if(frame.ContentSize.Width!=size.Width||frame.ContentSize.Height!=size.Height||!current())return null;
+                                    var op=SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
+                                    using(var copied=new ManualResetEventSlim(false)){
+                                        op.Completed=(o,state)=>{try{copied.Set();}catch(ObjectDisposedException){}};
+                                        if(!copied.Wait(560)){op.Cancel();return null;}
+                                    }
+                                    using(var surface=op.GetResults()){
+                                        if(surface.PixelWidth!=size.Width||surface.PixelHeight!=size.Height||
+                                            surface.BitmapPixelFormat!=BitmapPixelFormat.Bgra8||!current())return null;
+                                        using(var pixels=surface.LockBuffer(BitmapBufferAccessMode.Read))
+                                        using(var reference=pixels.CreateReference()){
+                                            var plane=pixels.GetPlaneDescription(0);
+                                            IntPtr address;uint capacity;
+                                            ((IBufferBytes)reference).GetBuffer(out address,out capacity);
+                                            if(address==IntPtr.Zero||plane.Stride<4*size.Width||plane.StartIndex<0||
+                                               (long)plane.StartIndex+(long)plane.Stride*(size.Height-1)+4*size.Width>capacity)return null;
+#if APP_TESTS
+                                            System.Threading.Interlocked.Increment(ref MappedFrames);
+#endif
+                                            // No second full-size staging buffer or large managed array.
+                                            using(var original=new Bitmap(size.Width,size.Height,plane.Stride,PixelFormat.Format32bppRgb,
+                                                IntPtr.Add(address,plane.StartIndex)))return Shrink(original,detail);
+                                        }
+                                    }
+                                }
+                            }
+                            return null;
+                        }finally{frames.FrameArrived-=arrived;}
                     }
-                }
+                }catch{Release();throw;}
             }
-            return null;
         }
         static readonly ImageCodecInfo Codec=ImageCodecInfo.GetImageEncoders().First(i=>i.MimeType=="image/jpeg");
-        public static byte[] Shrink(Bitmap original){
-            using(var dst=new Bitmap(768,432,PixelFormat.Format24bppRgb)){
-                using(var g=Graphics.FromImage(dst)){
-                    double factor=Math.Min(original.Width/768d,original.Height/432d);
-                    int w=(int)Math.Round(factor*768),h=(int)Math.Round(factor*432);
-                    var source=new Rectangle((original.Width-w)/2,(original.Height-h)/2,w,h);
-                    g.InterpolationMode=InterpolationMode.Bilinear;
-                    g.DrawImage(original,new Rectangle(0,0,768,432),source,GraphicsUnit.Pixel);
-                }
-                int light=0;
-                for(int y=12;y<432;y+=24)for(int x=12;x<768;x+=24){var c=dst.GetPixel(x,y);if(c.R+c.G+c.B>20)light++;}
-                if(light<4)return null;
-                foreach(long quality in new long[]{76,57,38,21,12}){
-                    using(var output=new MemoryStream())
-                    using(var settings=new EncoderParameters(1)){
-                        settings.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,quality);
-                        dst.Save(output,Codec,settings);
-                        if(output.Length<=ReportPacket.MaxJpeg)return output.ToArray();
+        static byte[] Encode(Bitmap dst,long quality,out long bytes){
+            using(var output=new MemoryStream(64000))
+            using(var settings=new EncoderParameters(1)){
+                settings.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,quality);
+                dst.Save(output,Codec,settings);bytes=output.Length;
+                return bytes<=ReportPacket.MaxJpeg?output.ToArray():null;
+            }
+        }
+        static void Draw(Graphics g,Bitmap image,Rectangle dest,Rectangle src){
+            g.CompositingMode=CompositingMode.SourceCopy;
+            g.InterpolationMode=InterpolationMode.Bilinear;
+            g.PixelOffsetMode=PixelOffsetMode.Half;
+            g.DrawImage(image,dest,src,GraphicsUnit.Pixel);
+        }
+        static bool HasPicture(Bitmap image){
+            int n=0;
+            for(int y=10;y<image.Height;y+=24)for(int x=10;x<image.Width;x+=24){
+                Color c=image.GetPixel(x,y);if(c.R+c.G+c.B>20&&++n>=4)return true;
+            }
+            return false;
+        }
+        // Preserve full detail near the crosshair. If the background is very textured,
+        // spend fewer bits there before reducing the quality of the centre.
+        static void ProtectCentre(Bitmap dst){
+            // Work on pairs of rows. No second full-frame rescale or copy.
+            int w=dst.Width,h=dst.Height;
+            int[] a=new int[w],b=new int[w];
+            var bits=dst.LockBits(new Rectangle(0,0,w,h),ImageLockMode.ReadWrite,PixelFormat.Format32bppRgb);
+            try{
+                for(int y=0;y+1<h;y+=2){
+                    IntPtr p=IntPtr.Add(bits.Scan0,y*bits.Stride),q=IntPtr.Add(p,bits.Stride);
+                    Marshal.Copy(p,a,0,w);Marshal.Copy(q,b,0,w);
+                    bool centre=y>=h/4&&y<h*3/4;
+                    for(int x=0;x<w;x+=2){
+                        if(centre&&x==w/4)x=w*3/4;
+                        const int mask=0xfcfcfc;
+                        int mean=((a[x]&mask)+(a[x+1]&mask)+(b[x]&mask)+(b[x+1]&mask))>>2;
+                        a[x]=a[x+1]=b[x]=b[x+1]=mean|unchecked((int)0xff000000);
                     }
+                    Marshal.Copy(a,0,p,w);Marshal.Copy(b,0,q,w);
                 }
-                return null;
+            }finally{dst.UnlockBits(bits);}
+        }
+        public static byte[] Shrink(Bitmap original,bool detail=false){
+            double unit=Math.Min(original.Width/16d,original.Height/9d);
+            int w=(int)Math.Round(unit*16),h=(int)Math.Round(unit*9);
+            var source=new Rectangle((original.Width-w)/2,(original.Height-h)/2,w,h);
+            int width=detail&&w>=1152&&h>=648?1152:768,height=width*9/16;
+            using(var dst=new Bitmap(width,height,PixelFormat.Format32bppRgb)){
+                using(var g=Graphics.FromImage(dst))Draw(g,original,new Rectangle(0,0,width,height),source);
+                if(!HasPicture(dst))return null;
+                long bytes;
+                byte[] jpeg=Encode(dst,width==1152||!detail?76:84,out bytes);
+                if(jpeg!=null)return jpeg;
+                // For highly textured frames the lower resolution preserves more useful
+                // contrast than driving a 1152-wide JPEG below quality 25.
+                if(width==1152&&bytes>138000)return Shrink(original,false);
+                if(bytes>90000)ProtectCentre(dst);
+                long next=bytes<=68000?68:bytes<=78000?55:bytes<=90000?47:bytes<=101000?43:
+                    bytes<=114000?33:bytes<=138000?25:bytes<=190000?19:13;
+                jpeg=Encode(dst,next,out bytes);
+                if(jpeg!=null)return jpeg;
+                long last=Math.Min(next-5,(long)(next*50500/bytes));
+                jpeg=Encode(dst,Math.Max(12,last),out bytes);
+                if(jpeg!=null)return jpeg;
+                if(width>768)return Shrink(original,false);
+                return Encode(dst,9,out bytes);
             }
         }
     }

@@ -16,10 +16,16 @@ namespace Squad {
         public static string Location{get{return Path.Combine(Folder,"preferences.json");}}
         static object Filter(Dictionary<string,object> obj){
             var v=OverlaySettings.Read(obj);
-            int gap=obj.Num("interval"),key=obj.Num("key"),threshold=obj.Num("threshold");
+            int gap=obj.Num("interval"),key=obj.Num("key"),level=obj.Num("strictness",25);
+            int lead=obj.Num("voiceLead",0);
+            string device=obj.Str("deviceKey");
+            if((device.Length!=0&&(device.Length!=64||device.Any(c=>!(c>='0'&&c<='9'||c>='a'&&c<='f'))))||
+                lead!=0&&lead!=160&&lead!=320||level<10||level>55||level%5!=0)
+                throw new InvalidOperationException("语音设置无效，请重新选择麦克风和口令门槛。");
             object raw;
             string words=obj.Str("words");
-            if(!obj.TryGetValue("keys",out raw)||words.Length>80||threshold<50||threshold>95||gap<2||gap>120||key<1||key>12||
+            if(!obj.ContainsKey("strictness")&&words=="报点，看这里")words="红框标记";
+            if(!obj.TryGetValue("keys",out raw)||words.Length>80||gap<2||gap>120||key<1||key>12||
                 !new[]{"br","bl","tr","tl","free"}.Contains(v.Corner)||!new[]{"always","peek","off"}.Contains(v.Stamp))
                 throw new InvalidOperationException("请检查按键、上传间隔和语音设置");
             var input=raw as Dictionary<string,object>;
@@ -31,7 +37,8 @@ namespace Squad {
             }
             if(keys.Values.Contains("F"+key))throw new InvalidOperationException("报点和定位不能用同一个按键");
             return new{opacity=v.Opacity,size=v.Size,frame=v.Frame,duration=v.Duration,stamp=v.Stamp,corner=v.Corner,offsetX=v.OffsetX,offsetY=v.OffsetY,minimap=v.MiniMap,interval=gap,key=key,
-                threshold=threshold,words=words,keys=keys};
+                strictness=level,words=words,keys=keys,deviceKey=device,aimFire=v.AimFire,voiceLead=lead,detail=v.Detail,
+                voiceStart=obj.Flag("voiceStart")&&device.Length==64,verifySpeaker=obj.Flag("verifySpeaker")&&device.Length==64};
         }
         public static object Load(){
             try{
@@ -39,7 +46,20 @@ namespace Squad {
                 return Filter(Data.Parse(File.ReadAllText(Location,Encoding.UTF8)));
             }catch{return null;}
         }
+        public static void DisableSpeakerCheck(){
+            var saved=Load();if(saved==null)return;
+            var input=Data.Parse(Data.Json(saved));
+            if(!input.Flag("verifySpeaker"))return;
+            input["verifySpeaker"]=false;
+            // Never enable a microphone by removing its verification requirement.
+            input["voiceStart"]=false;
+            Save(input);
+        }
         public static void Save(Dictionary<string,object> input){
+            if(input.Flag("voiceStart")){
+                if(input.Str("deviceKey").Length!=64)throw new InvalidOperationException("请先选择实体麦克风，再保存语音报点。");
+                VoiceOptions.Read(input,input.Str("deviceKey"),false);
+            }
             var value=Filter(input);
             Directory.CreateDirectory(Folder);
             if((File.GetAttributes(Folder)&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("无法使用链接目录保存设置");

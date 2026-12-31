@@ -79,9 +79,18 @@ class MediaTest{
     }
     map.Expire(now+181000);Check(map.Count==0,"过期位置已清空");
   }
-  using(var speech=new SpeechTrigger("报点，看这里",70,()=>{})){
-   Check(speech.TestText("报点"),"Windows 中文语法命中，未开麦");
-   Check(!speech.TestText("向后走"),"普通语句不触发");
+  using(var source=new Bitmap(1920,1080)){
+   using(var g=Graphics.FromImage(source)){g.Clear(Color.SlateGray);g.FillRectangle(Brushes.Gold,910,500,100,80);}
+   var large=FrameGrab.Shrink(source,true);var small=FrameGrab.Shrink(source,false);
+   Check(large.Length<=ReportPacket.MaxJpeg&&ReportPacket.Valid(ReportPacket.Build(large,901,16,false)),"新画质保持旧包大小上限");
+   using(var high=new Bitmap(new MemoryStream(large)))using(var low=new Bitmap(new MemoryStream(small))){
+     Check(high.Width==1152&&high.Height==648&&low.Width==768&&low.Height==432,"高清与兼容尺寸均有效");
+     Check(high.GetPixel(576,324).R>240&&low.GetPixel(384,216).R>240,"两档保留同一个瞄点");
+   }
+   using(var shot=new BoardShot(ReportPacket.Build(large,902,16,true),"本人",2000)){
+     Check(shot.Photo.Width==1152&&shot.Voice,"高清语音照片可预览");
+   }
+   Check(!ReportPacket.ValidSize(1152,432)&&!ReportPacket.ValidSize(768,648),"拒绝畸形尺寸");
   }
  }
 }

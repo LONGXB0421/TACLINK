@@ -107,11 +107,14 @@ namespace Squad {
                 }
                 if(raw.Length>4096)return;
                 switch(op){
-                    case "ready":
-                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.2.1",folder=directory,preferences=Preferences.Load()});DescribeTarget("");break;
+                    case "ready":{
+                        var prefs=Preferences.Load();
+                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.0",folder=directory,preferences=prefs});
+                        DescribeTarget("");PreparedWords.Prepare(prefs,listener!=null);break;
+                    }
                     case "guide":Publish(new{kind="guide",usage=Data.Resource("QuickGuide"),licenses=Bundle.Notices()});break;
                     case "source":HandleTarget(msg);break;
-                    case "trial":Trial(msg.Flag("value"));break;
+                    case "trial":ClickReports(msg,true);break;
                     case "folder":
                         if(generalMode)throw new InvalidOperationException("通用窗口无需定位目录");
                         if(uploader!=null)throw new InvalidOperationException("请先停止自动上传");
@@ -127,12 +130,16 @@ namespace Squad {
                             }
                         }break;
                     case "create": case "join": Connect(msg);break;
-                    case "reports":SetReports(msg.Flag("value"));break;
+                    case "reports":ClickReports(msg,false);break;
                     case "minimize":WindowState=FormWindowState.Minimized;break;
                     case "micList":ListMics();break;
+                    case "forgetSpeaker":
+                        if(listener!=null)throw new InvalidOperationException("请先关闭麦克风。");
+                        LocalVoiceProfile.Forget();Preferences.DisableSpeakerCheck();
+                        Publish(new{kind="profileForgotten"});ListMics();break;
                     case "speech":SetSpeech(msg);break;
                     case "appearance":ReadOptions(msg);break;
-                    case "save":Preferences.Save(msg);Publish(new{kind="saved"});break;
+                    case "save":Preferences.Save(msg);Publish(new{kind="saved"});PreparedWords.Prepare(msg,listener!=null);break;
                     case "board":ControlBoard(msg.Str("action"));break;
                     case "cancelJoin":if(joining){Disconnect();Publish(new{kind="disconnected"});}break;
                     case "leave": Disconnect();Publish(new{kind="disconnected"});break;
@@ -165,6 +172,7 @@ namespace Squad {
         void Connect(Dictionary<string,object> msg){
             if(link!=null||joining)throw new InvalidOperationException("请先退出当前房间");
             if(localTrial)SetReports(false);
+            if(listener!=null&&listener.Calibrating)StopListening();
             joining=true;int g=++generation;
             bool create=msg.Str("op")=="create";
             string ip=msg.Str("ip"),nickname=msg.Str("nickname"),password=msg.Str("password"),title=msg.Str("title"),invite=msg.Str("invite");
@@ -242,7 +250,7 @@ namespace Squad {
             Publish(new{kind="timer",running=false,info="自动上传已关闭"});
         }
         void Disconnect(){
-            generation++;joining=false;StopUploads(false);SetReports(false);mapOverlay.RoomChanged();
+            generation++;joining=false;StopUploads(false);SetReports(false);if(listener!=null)StopListening();mapOverlay.RoomChanged();
             var internet=rtc;rtc=null;if(internet!=null)internet.Dispose();
             var p=link;link=null;if(p!=null)p.Dispose();
             var h=server;server=null;if(h!=null)h.Dispose();PollMode();

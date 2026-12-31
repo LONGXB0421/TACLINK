@@ -15,7 +15,7 @@ namespace Squad {
     partial void InitializationFailed(Exception ex){Log("FAIL "+ex);}
     async Task TestCondition(string expr,string note){
         var t=Stopwatch.StartNew();string last="";
-        while(t.ElapsedMilliseconds<6500){
+        while(t.ElapsedMilliseconds<(note.Contains("five-sample")?25000:8000)){
             last=await web.ExecuteScriptAsync("Boolean("+expr+")");
             if(last=="true"){Log("PASS "+note);return;}
             await Task.Delay(75);
@@ -351,6 +351,193 @@ namespace Squad {
             }finally{FocusForTest(IntPtr.Zero);}
         }
     }
+    async Task<bool> FeedUtterance(PcmInput pipe,string word){
+        var audio=await Task.Run(()=>{
+            using(var t=new System.Speech.Synthesis.SpeechSynthesizer())
+            using(var target=new MemoryStream()){
+                var zh=t.GetInstalledVoices().FirstOrDefault(x=>x.Enabled&&x.VoiceInfo.Name=="Microsoft Huihui Desktop");
+                if(zh==null)return (byte[])null;
+                t.SelectVoice(zh.VoiceInfo.Name);
+                t.SetOutputToAudioStream(target,new System.Speech.AudioFormat.SpeechAudioFormatInfo(
+                    16000,System.Speech.AudioFormat.AudioBitsPerSample.Sixteen,System.Speech.AudioFormat.AudioChannel.Mono));
+                t.Speak(word);t.SetOutputToNull();return target.ToArray();
+            }
+        });
+        if(audio==null){Log("SKIP no zh-CN test synthesizer");return false;}
+        var samples=new byte[1024];var sw=Stopwatch.StartNew();
+        for(int i=-8192;i<audio.Length+20224&&!pipe.Ended;i+=1024){
+            Array.Clear(samples,0,samples.Length);
+            if(i>=0&&i<audio.Length)Buffer.BlockCopy(audio,i,samples,0,Math.Min(samples.Length,audio.Length-i));
+            pipe.Push(samples,samples.Length);
+            int left=(int)((i+9216)/32-sw.ElapsedMilliseconds);
+            if(left>0)await Task.Delay(left);
+        }
+        return true;
+    }
+    async Task VerifyVoiceAndAim(){
+        var a=new LocalMic{Id="USB-A",Name="校验耳麦",Parent=@"USB\fixture1",Form=4};
+        var b=new LocalMic{Id="USB-B",Name="校验耳麦",Parent=@"USB\fixture2",Form=4};
+        var same=new LocalMic{Id=a.Id,Name=a.Name,Parent=a.Parent,Form=a.Form};
+        Check(a.Key==same.Key&&a.Key!=b.Key,"microphone key survives re-enumeration and distinguishes same names");
+        var logic=new AimClick();
+        Check(!logic.Feed(1,true)&&!logic.Feed(4,true)&&!logic.Feed(2,true)&&logic.Feed(1,true),"right press after left never triggers; subsequent left edge fires");
+        Check(!logic.Feed(1,true)&&!logic.Feed(2,true)&&!logic.Feed(8,true)&&!logic.Feed(1,true),"held or released buttons do not repeat");
+        logic.Clear();logic.Feed(4,true);
+        Check(!logic.Feed(1,false)&&!logic.Feed(1,true),"losing focus clears mouse edges");
+        logic.Clear();
+        Check(!logic.Poll(true,false)&&logic.Poll(true,true)&&!logic.Poll(true,true)&&!logic.Poll(true,false)&&logic.Poll(true,true),"fallback polling follows genuine button transitions");
+        int starts=0;
+        PcmInput sink=null;
+        MicHardware.Fixtures=new System.Collections.Generic.List<LocalMic>{b,a};
+        MicHardware.TestInput=(mic,pipe,ready)=>{
+            if(mic.Key!=a.Key)throw new Exception("wrong test device");
+            sink=pipe;Interlocked.Increment(ref starts);ready();
+            while(!pipe.Ended)Thread.Sleep(10);
+        };
+        try{
+            await JS("if($('netRoom').open)$('netRoom').close();$('micRefresh').click()");
+            await TestCondition("$('micInput').options.length===3&&!$('micInput').value","manual choice required before initial save");
+            await JS("$('micInput').selectedIndex=2;$('micInput').dispatchEvent(new Event('change'));$('phrases').value='红框标记';$('voiceStart').click();$('voiceLead').value='160';$('savedInfo').hidden=true;$('saveSetup').click()");
+            await TestCondition("!$('savedInfo').hidden&&$('savedInfo').textContent.includes('已保存')","saved voice-on preference and unique microphone");
+            var pref=Data.Parse(Data.Json(Preferences.Load()));
+            Check(pref.Str("deviceKey")==a.Key&&pref.Flag("voiceStart")&&pref.Flag("aimFire")&&pref.Num("voiceLead")==160,"persistent preference is explicit");
+            Check(pref.Flag("detail")&&style.Detail,"adaptive HD is enabled by default");
+            var prior=Data.Parse(Data.Json(pref));
+            foreach(var field in new[]{"aimFire","voiceStart","strictness","deviceKey","voiceLead","verifySpeaker","detail"})prior.Remove(field);
+            prior["threshold"]=75;prior["words"]="报点，看这里";
+            File.WriteAllText(Preferences.Location,Data.Json(prior));
+            var migrated=Data.Parse(Data.Json(Preferences.Load()));
+            Check(!migrated.Flag("voiceStart")&&migrated.Str("deviceKey")==""&&migrated.Str("words")=="红框标记"&&migrated.Num("strictness")==25&&migrated.Flag("aimFire")&&migrated.Flag("detail"),"legacy defaults upgrade without enabling mic");
+            prior["words"]="敌军出现";
+            File.WriteAllText(Preferences.Location,Data.Json(prior));
+            migrated=Data.Parse(Data.Json(Preferences.Load()));
+            Check(migrated.Str("words")=="敌军出现"&&migrated.Num("offsetX")==pref.Num("offsetX")&&Data.Json(migrated["keys"])==Data.Json(pref["keys"]),"legacy custom keywords, position and key bindings preserved");
+            Preferences.Save(pref);
+            Check(!File.ReadAllText(Preferences.Location).Contains(a.Name)&&!File.ReadAllText(Preferences.Location).Contains(a.Id)&&starts==0,"settings omit endpoint names and raw IDs; saving never listens");
+            await JS("$('voiceStart').checked=false;$('micInput').selectedIndex=0;$('micInput').dispatchEvent(new Event('change'));$('aimFire').click()");
+            MicHardware.Fixtures=new System.Collections.Generic.List<LocalMic>{same,b};
+            Publish(new{kind="bootstrap",addresses=Net.Addresses(),folder="",preferences=Preferences.Load()});
+            await TestCondition("$('micInput').selectedIndex===1&&$('voiceStart').checked&&$('aimFire').checked&&$('voiceLead').value==='160'","restore selects the saved endpoint after reordering");
+            Check(!reporting&&starts==0&&listener==null,"restoration only, still muted");
+            await JS("$('calibrateOpen').click()");
+            await TestCondition("$('calibration').open&&!$('calStart').disabled","calibration opens without acquiring mic");
+            await Snap("voice-calibration");
+            await JS("$('calCancel').click()");
+            Check(starts==0,"dismissing calibration does not activate input");
+            using(var w=new Fixture("语音与开火验证",false)){
+                await Task.Delay(180);
+                await ChooseFixture("语音与开火验证",false);
+                await JS("$('localTrial').click()");
+                await TestCondition("$('micState').textContent==='正在监听'","one-click trial restores matching hardware and voice");
+                Check(starts==1&&listener!=null&&listener.Listening&&listener.DeviceKey==a.Key&&shots.Count==0,"exactly one live endpoint, no startup image");
+                await JS("$('savedInfo').hidden=true;$('saveSetup').click()");
+                await TestCondition("!$('savedInfo').hidden&&$('savedInfo').textContent.includes('已保存')","saving while mic is live");
+                Check(Data.Parse(Data.Json(Preferences.Load())).Flag("voiceStart"),"saving active mic persists one-click intent");
+                await JS("$('savedInfo').hidden=true;window.scrollTo(0,0)");
+                await TestCondition("$('liveExplanation').textContent.includes('按住右键再点左键')","quick-fire hint shown while enabled");
+                await Snap("voice-active");
+                FocusForTest(IntPtr.Zero);MouseButtonsChanged(4);MouseButtonsChanged(1);
+                Check(captureBusy==0&&shots.Count==0,"mouse combo ignored outside selected target");
+                FocusForTest(w.Handle);
+                MouseButtonsChanged(1);MouseButtonsChanged(4);MouseButtonsChanged(2);
+                Check(captureBusy==0&&shots.Count==0,"right after left is not a report");
+                FocusForTest(IntPtr.Zero);
+                ForegroundGame.TestForeground=w.Handle;
+                MouseButtonsChanged(4);
+                CheckGame();
+                Check(aimWindow==w.Handle,"right press on refocus survives the next foreground poll");
+                MouseButtonsChanged(1);
+                await TestCondition("feed.length===1&&current().type==='按键'","right held plus left click captures the intended target");
+                await Task.Delay(370);MouseButtonsChanged(1);await Task.Delay(130);
+                Check(shots.Count==1&&captureBusy==0,"mouse hold cannot repeat even past cooldown");
+                MouseButtonsChanged(2);MouseButtonsChanged(1);
+                await TestCondition("feed.length===2","second discrete click while aiming is accepted");
+                MouseButtonsChanged(2);MouseButtonsChanged(8);
+                await JS("$('aimFire').click()");
+                await Task.Delay(400);MouseButtonsChanged(4);MouseButtonsChanged(1);
+                Check(shots.Count==2&&!style.AimFire&&captureBusy==0,"disabling combo takes effect immediately");
+                await TestCondition("!$('liveExplanation').textContent.includes('右键')","hidden combo hint when disabled");
+                await JS("$('aimFire').click()");
+                await Task.Delay(670);
+                StartLead(w.Handle,160);
+                await Task.Delay(450);
+                lock(recentVoiceFrames)Check(recentVoiceFrames.Count>0&&recentVoiceFrames.Count<=5&&shots.Count==2,"bounded lead frames stay local before voice confirmation");
+                Check(Trigger(true),"voice trigger consumes the lead image");EndLead();
+                await TestCondition("feed.length===3&&current().type==='口令'","lead frame appears exactly once after confirmation");
+                Check(recentVoiceFrames.Count==0&&shots[0].ProcessingMs>=50,"pre-roll preserves image age and clears unused frames");
+                if(await FeedUtterance(sink,"我在这里")){
+                    await TestCondition("!$('lastVoice').hidden&&!$('lastVoice').classList.contains('matched')","streamed ordinary speech rejected by live engine");
+                    Check(shots.Count==3&&recentVoiceFrames.Count==0,"miss clears all buffered frames without a report");
+                    await FeedUtterance(sink,"红框标记");
+                    await TestCondition("feed.length===4&&current().type==='口令'&&$('lastVoice').textContent.includes('红框标记')","synthetic PCM passes real streaming model into selected-window capture");
+                    Check(shots.Count==4&&shots[0].Voice&&recentVoiceFrames.Count==0,"one accepted utterance produces one report");
+                    await Snap("voice-hit");
+                }
+                await JS("$('localTrial').click()");
+                await TestCondition("!document.body.classList.contains('inMatch')&&$('micState').textContent==='已关闭'","stop disarms microphone and clears the report board");
+                Check(sink.Ended&&listener==null&&shots.Count==0,"capture pipeline shut down on stop");
+                FocusForTest(IntPtr.Zero);MicHardware.Fixtures=new System.Collections.Generic.List<LocalMic>{b};
+                await JS("$('localTrial').click()");
+                await TestCondition("$('liveResult').textContent.includes('未连接')&&!$('micInput').value","missing saved mic never substitutes the same-name device");
+                Check(localTrial&&reporting&&listener==null&&starts==1,"manual reporting remains enabled if saved microphone is absent");
+                await JS("$('localTrial').click()");
+                await TestCondition("!document.body.classList.contains('inMatch')","end trial before room test");
+                MicHardware.Fixtures=new System.Collections.Generic.List<LocalMic>{same,b};
+                await JS("$('roomBtn').click();$('netCreate').click();$('netKind').value='local';$('netKind').dispatchEvent(new Event('change'));$('netIp').value='127.0.0.1';$('netGo').click()");
+                await TestCondition("!$('netManage').hidden&&squadUI.room()","room available with voice-on preference");
+                Check(!reporting&&listener==null&&starts==1&&shots.Count==0&&!allow,"joining a room still cannot start mic, images or GPS");
+                await JS("$('netDone').click();$('liveToggle').click()");
+                await TestCondition("$('micState').textContent==='正在监听'","one-click room start restores mic");
+                Check(reporting&&link.Reporting&&starts==2&&listener.Listening&&shots.Count==0,"voice active only after explicit report start");
+                await JS("$('liveToggle').click()");
+                await TestCondition("!document.body.classList.contains('inMatch')&&$('voiceStart').checked","normal stop preserves next start preference");
+                Check(listener==null&&sink.Ended,"stopping room reports ends the microphone stream");
+                await JS("$('liveToggle').click()");
+                await TestCondition("$('micState').textContent==='正在监听'","second start requires no device reselection");
+                Check(starts==3&&listener.Listening&&sink!=null,"stream restarted once");
+                sink.End();
+                await TestCondition("$('liveResult').textContent.includes('断开')","mic disconnection is visible; no auto-switch");
+                Check(listener==null&&reporting&&starts==3,"device loss does not disable the manual triggers");
+                await JS("$('micRefresh').click()");
+                await TestCondition("!!$('micInput').value&&!$('micToggle').disabled","refresh selects but does not reopen saved device");
+                await JS("$('micToggle').click()");
+                await TestCondition("$('micState').textContent==='正在监听'","explicit re-enable succeeds");
+                await JS("$('micToggle').click()");
+                await TestCondition("!$('voiceStart').checked&&!$('micToggle').disabled","manual mic-off disables next auto-start");
+                await JS("$('savedInfo').hidden=true;$('aimFire').click();$('imageDetail').value='0';$('imageDetail').dispatchEvent(new Event('change'));$('saveSetup').click()");
+                await TestCondition("!$('savedInfo').hidden&&$('savedInfo').textContent.includes('已保存')","saved preference after disabling both shortcuts");
+                var off=Data.Parse(Data.Json(Preferences.Load()));
+                Check(!off.Flag("detail")&&!style.Detail,"bandwidth-saving mode is live and persisted");
+                Check(!off.Flag("voiceStart")&&!off.Flag("aimFire")&&off.Str("deviceKey")==a.Key,"off states and selected device saved independently");
+                await JS("$('liveToggle').click()");
+                await TestCondition("!document.body.classList.contains('inMatch')","reports disabled");
+                await JS("$('imageDetail').value='1';$('imageDetail').dispatchEvent(new Event('change'))");
+                Publish(new{kind="bootstrap",addresses=Net.Addresses(),folder="",preferences=Preferences.Load()});
+                await TestCondition("$('imageDetail').value==='0'&&!$('aimFire').checked&&!$('voiceStart').checked&&!$('micRefresh').disabled","reload preserves bandwidth-saving mode and disabled shortcuts");
+                await JS("$('liveToggle').click()");
+                await TestCondition("document.body.classList.contains('inMatch')&&!$('micRefresh').disabled","manual-only mode starts cleanly");
+                Check(starts==4&&listener==null&&reporting,"no implicit microphone when saved off");
+                await JS("$('roomBtn').click();$('netLeave').click()");
+                await TestCondition("!squadUI.room()&&!document.body.classList.contains('inMatch')","leaving disarms all inputs");
+                await JS("if($('netRoom').open)$('netRoom').close();$('calibrateOpen').click();$('enroll').click();$('calStart').click()");
+                await TestCondition("$('calibration').open&&$('calPrompt').textContent.includes('红框标记')","calibration only starts on explicit opt in");
+                Check(listener!=null&&listener.Calibrating&&!reporting&&starts==5,"calibration cannot broadcast");
+                if(await FeedUtterance(sink,"红框标记")){
+                    await TestCondition("document.querySelectorAll('#calSteps .complete').length===1","first calibration utterance accepted");
+                    foreach(var line in new[]{"红框标记","红框标记","我在这里","后面还有人"})await FeedUtterance(sink,line);
+                    await TestCondition("$('calPrompt').textContent.includes('推荐门槛')&&$('calHint').textContent.includes('加密')","five-sample recommendation and local speaker enrollment");
+                    Check(sink.Ended&&listener==null&&shots.Count==0&&LocalVoiceProfile.Load(a.Key)!=null,"calibration releases input and persists only protected features");
+                    await Snap("calibration-result");
+                    await JS("$('calStart').click()");
+                    await TestCondition("!$('calibration').open&&$('verifySpeaker').checked&&$('savedInfo').textContent.includes('已保存')","apply recommended level and enable optional verification");
+                    await JS("$('forgetSpeaker').click();$('forgetSpeaker').click()");
+                    await TestCondition("!$('verifySpeaker').checked&&$('savedInfo').textContent.includes('已清除')","clear voice template through the interface");
+                    Check(!File.Exists(LocalVoiceProfile.FileName),"profile really removed");
+                    Check(!Data.Parse(Data.Json(Preferences.Load())).Flag("verifySpeaker"),"deleted voice verification cannot be silently re-enabled on reboot");
+                }else await JS("$('calCancel').click()");
+            }
+        }finally{MicHardware.Fixtures=null;MicHardware.TestInput=null;FocusForTest(IntPtr.Zero);}
+    }
     async partial void OnReadyForTests(){
         try{
             File.WriteAllText(log,"Native verification"+Environment.NewLine,Encoding.UTF8);
@@ -359,7 +546,7 @@ namespace Squad {
             await TestCondition("!$('emptyReport').hidden&&feed.length===0","startup shows no synthetic screenshots");
             Check(Text=="战术数据链 TACLINK","TACLINK desktop title");
             var info=FileVersionInfo.GetVersionInfo(Application.ExecutablePath);
-            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.2.1.0","EXE metadata credits LONGXB");
+            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.0.0","EXE metadata credits LONGXB");
             await TestCondition("$('productName').textContent.includes('TACLINK')&&$('productName').textContent.includes('战术数据链')&&document.title==='战术数据链 TACLINK'&&document.querySelector('meta[name=author]').content==='LONGXB'","visible product branding and author");
             await Snap("main-native");
             await JS("$('showGuide').click()");
@@ -503,6 +690,7 @@ namespace Squad {
             await TestCondition("$('netManage').hidden&&$('roomTitle').textContent==='未加入房间'","owner shutdown");
             Check(server==null&&link==null&&uploader==null,"clean shutdown");
             await VerifyTrialToRoom();
+            await VerifyVoiceAndAim();
             Log("ALL PASS");
         }catch(Exception ex){Log("FAIL "+ex);}
         finally{Close();}

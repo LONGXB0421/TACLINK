@@ -5,6 +5,9 @@
 /TACLINK-*-SHA256.txt
 /源码/界面.html
 /运行库/*.dll
+/运行库/Voice/
+/运行库/Voice.zip
+**/VoiceCache/
 **/bin/
 **/obj/
 **/TestLoader/

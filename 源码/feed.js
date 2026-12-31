@@ -320,7 +320,7 @@ $('voiceOn').addEventListener('change',()=>{
  voiceMsg($('voiceOn').checked?'模拟整句匹配，连续命中 1 秒内只发一次。':'已关闭口令触发。按键仍可报点。');
 });
 $('defaults').addEventListener('click',()=>{
- Object.entries({opacity:85,size:25,frame:15,rewind:200,position:'br',duration:3,timeMode:'always',phrases:'报点，看这里',said:'报点'}).forEach(([id,v])=>$(id).value=v);
+ Object.entries({opacity:85,size:25,frame:15,rewind:200,position:'br',duration:3,timeMode:'always',phrases:'红框标记',said:'红框标记'}).forEach(([id,v])=>$(id).value=v);
  $('voiceOn').checked=true;$('voiceBox').hidden=false;voiceAt=-1e5;
  voiceMsg('模拟整句匹配，连续命中 1 秒内只发一次。');
  bindings={...defaults};bindName='';drawKeys();keyInfo();appearance();display();auto();message('已恢复默认设置');

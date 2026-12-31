@@ -1,5 +1,6 @@
-﻿param([string]$PackagePath='',[switch]$CheckOnly)
+﻿param([string]$PackagePath='',[switch]$CheckOnly,[string]$VoiceCache='', [string]$PythonExe='')
 $ErrorActionPreference='Stop'
+& (Join-Path $PSScriptRoot '语音组件.ps1') -CheckOnly:$CheckOnly -VoiceCache $VoiceCache -PythonExe $PythonExe
 $version='1.0.4443.33'
 $expected='A570CB0767DB31C525040C4F889AA32CEDBD71FF92D5FC2E0E98B85F9530D44B'
 $target=Join-Path (Split-Path -Parent $PSScriptRoot) '运行库'

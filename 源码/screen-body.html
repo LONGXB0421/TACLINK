@@ -6,7 +6,7 @@
     <button id="reportTab" aria-pressed="true">截图报点</button>
     <button id="teamTab" aria-pressed="false">队友位置 <span id="teamTag">关</span></button>
   </nav>
-  <div class="roomId"><span class="dot"></span><span id="roomTitle">演练房</span><button id="roomBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3.5"/><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 4 5v1"/></svg>房间</button><button id="saveSetup" title="保存到本机，不保存房间、截图目录和任何启用状态" hidden>保存设置</button><button id="backToGame" class="primary">纯净显示 <kbd id="panelKey">F2</kbd></button></div>
+  <div class="roomId"><span class="dot"></span><span id="roomTitle">演练房</span><button id="roomBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3.5"/><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a3.5 3.5 0 0 1 0 7m2 3a5 5 0 0 1 4 5v1"/></svg>房间</button><button id="saveSetup" title="保存显示、按键、麦克风与语音偏好。启动和进房不会开麦" hidden>保存设置</button><button id="backToGame" class="primary">纯净显示 <kbd id="panelKey">F2</kbd></button></div>
 </div></header>
 <div id="savedInfo" role="status" hidden></div>
 <main id="reportRoot">
@@ -51,10 +51,17 @@
       <div id="history" aria-label="最近报点缩略图"></div>
     </div>
   </div>
-  <aside class="panel side" aria-label="演练设置">
+  <aside class="panel side" aria-label="报点设置">
     <div class="titlebar"><h2>报点设置</h2><button class="ghost" id="defaults">恢复默认</button></div>
-    <section>
+    <div id="settingsTabs" hidden aria-label="报点设置分类">
+      <button data-settings="triggerSettings" aria-pressed="true">触发方式</button>
+      <button data-settings="displaySettings" aria-pressed="false">画面</button>
+      <button data-settings="keySettings" aria-pressed="false">快捷键</button>
+    </div>
+    <section id="displaySettings">
       <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="10" width="8" height="7" rx="1"/></svg>显示框</h3>
+      <label class="field">报点画质<select id="imageDetail"><option value="1">自动高清 · 最高 1152 × 648</option><option value="0">省流 · 768 × 432</option></select></label>
+      <small id="detailHint">旧版队友进房时自动切换兼容画质。每张图不超过 60 KB。</small>
       <div class="labelrow"><label for="opacity">图片不透明度</label><input id="opacity" type="range" min="15" max="100" step="5" value="85"><output for="opacity" id="opacityVal"></output></div>
       <div class="labelrow"><label for="size">窗口宽度</label><input id="size" type="range" min="16" max="46" step="1" value="25"><output for="size" id="sizeVal"></output></div>
       <div class="labelrow"><label for="frame">红框大小</label><input id="frame" type="range" min="7" max="28" value="15"><output for="frame" id="frameVal"></output></div>
@@ -64,32 +71,60 @@
       <small id="liveArea"></small>
       <small>纯净显示只留图片、红框和可选秒数。按住 <kbd id="peekKey">F4</kbd> 放大。图龄超过 8 秒或回看时，红框变为虚线。</small>
     </section>
-    <section>
+    <section id="keySettings">
       <div class="split"><h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="5" width="21" height="14" rx="2"/><path d="M5 9h.2m3.2 0h.1m3.4 0h.2m3.2 0h.1m3.4 0h.2M5 12h.2m3.2 0h.1m3.4 0h.2m3.2 0h.1m3.4 0h.2M8 15.5h8"/></svg>自定义按键</h3></div>
       <div class="keylist" id="keys"></div><div id="keyInfo" role="status">点击功能后按新键，Esc 取消。仅本页生效。</div>
     </section>
-    <section>
-      <div class="split"><h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-9v14m5-17v20m5-16v12m4-9v6"/></svg>语音触发 <span id="speechLabel" class="muted">模拟</span></h3><label class="switch" id="voiceSim"><input id="voiceOn" type="checkbox" checked>启用</label></div>
+    <section id="triggerSettings">
+      <div id="aimControl" hidden>
+        <div class="split"><h3>瞄准开火报点</h3><label class="toggle"><input id="aimFire" type="checkbox" checked aria-label="按住右键再单击左键报点"><i></i></label></div>
+        <div class="aimRow"><kbd>按住右键</kbd><svg viewBox="0 0 18 12" aria-hidden="true"><path d="M1 6h15m-5-5 5 5-5 5"/></svg><kbd>单击左键</kbd></div>
+        <small>长按扫射只报一次。仅在目标窗口前台生效。</small>
+      </div>
+      <div class="split"><h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-9v14m5-17v20m5-16v12m4-9v6"/></svg>语音报点 <span id="speechLabel" class="muted">模拟</span></h3><label class="switch" id="voiceSim"><input id="voiceOn" type="checkbox" checked>启用</label></div>
       <div id="voiceBox">
-        <label class="field">触发词，用逗号分隔<input type="text" id="phrases" maxlength="80" value="报点，看这里" spellcheck="false" autocomplete="off"></label>
+        <label class="field">中文口令 · 多个用逗号隔开<input type="text" id="phrases" maxlength="80" value="红框标记" spellcheck="false" autocomplete="off"></label>
         <div id="simRewind" class="labelrow"><label for="rewind">取帧提前量</label><input type="range" id="rewind" min="0" max="600" step="50" value="200"><output id="rewindVal" for="rewind">200 ms</output></div>
-        <div id="simTry" class="tryVoice"><input type="text" aria-label="模拟识别到的口令" id="said" placeholder="输入识别结果" value="报点" maxlength="80" autocomplete="off"><button id="voiceTry">试口令</button></div>
+        <div id="simTry" class="tryVoice"><input type="text" aria-label="模拟识别到的口令" id="said" placeholder="输入识别结果" value="红框标记" maxlength="80" autocomplete="off"><button id="voiceTry">试口令</button></div>
       </div>
       <div id="speechCtrl" hidden>
-        <label for="micInput">我的麦克风</label>
+        <div class="split"><label for="micInput">我的麦克风</label><span id="micState">未开启</span></div>
         <div class="mic-source"><select id="micInput" aria-describedby="micHint"><option value="">请选择本机麦克风</option></select><button id="micRefresh" type="button">刷新</button></div>
-        <small id="micHint">只接收所选实体麦克风，不采集系统播放或队友语音流。</small>
-        <div class="labelrow"><label for="speechConfidence">识别阈值</label><input type="range" id="speechConfidence" min="50" max="95" step="5" value="75"><output id="speechValue">75%</output></div>
-        <button id="micToggle">开启麦克风和口令报点</button>
-        <small>Windows 本地识别，不上传音频。设备断开后停止识别。使用耳机可以减少外放误触。</small>
+        <label class="switch"><input id="voiceStart" type="checkbox">开始报点时自动开启语音</label>
+        <small id="micHint">点击「保存设置」记住设备和开关。启动和进房时均不开麦。</small>
+        <div class="voiceActions"><button id="micToggle" hidden>开启语音报点</button><button id="calibrateOpen">语音校准</button></div>
+        <div class="micMeter" hidden id="micMeter" aria-label="麦克风电平"><i></i></div>
+        <div id="lastVoice" hidden aria-live="polite"></div>
+        <details id="voiceMore">
+          <summary>识别门槛、声纹与提前取图</summary>
+          <div class="labelrow"><label for="speechConfidence">识别门槛</label><input type="range" id="speechConfidence" min="10" max="55" step="5" value="25"><output id="speechValue">0.25</output></div>
+          <small>越高越严格，漏报时调低。短口令和同音词容易误触。</small>
+          <label class="switch"><input id="verifySpeaker" type="checkbox">只接受已登记的声音</label>
+          <div class="split"><small id="speakerState">校准时可登记本人的声音。</small><button class="ghost" id="forgetSpeaker">清除声纹</button></div>
+          <div class="labelrow"><label for="voiceLead">口令提前取图</label><select id="voiceLead"><option value="0">关闭</option><option value="160">约 160 毫秒</option><option value="320">约 320 毫秒</option></select></div>
+          <small>开启后，检测到人声会在内存短暂缓存前台目标画面。仅口令命中时发图。</small>
+        </details>
       </div>
       <div id="voiceResult" role="status">模拟整句匹配，连续命中 1 秒内只发一次。</div>
     </section>
   </aside>
 </div>
 <footer><span id="reportMemo">演练画面仅在本机暂存 20 张。实时功能需单独开启。</span><span id="matesMemo">按住 <kbd id="matesKey">F6</kbd> 查看队友位置，松开收起</span><button class="ghost" id="showGuide" hidden>使用说明与许可 · LONGXB</button></footer>
+<dialog id="calibration" aria-labelledby="calTitle">
+  <div class="titlebar"><h2 id="calTitle">语音校准</h2><button id="calClose" class="ghost" aria-label="关闭校准">×</button></div>
+  <div class="dialogMain">
+    <p id="calDevice"></p>
+    <div id="calSteps" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    <div id="calPrompt" role="status"></div>
+    <div class="micMeter" id="calMeter" hidden><i></i></div>
+    <p id="calHint">说 3 次第一条口令，再说 2 句日常对话。每次说完请停顿，看到提示再继续。</p>
+    <label class="switch" id="enrollLabel"><input type="checkbox" id="enroll">同时登记我的声音，过滤其他说话人</label>
+    <small id="calPrivacy">只在本机处理，不保存录音。登记后加密保存一份声纹特征，会替换旧声纹，可随时清除。</small>
+    <div class="cluster"><button id="calCancel">取消</button><button class="primary" id="calStart">开始校准并开麦</button></div>
+  </div>
+</dialog>
 <dialog id="guide" aria-labelledby="guideHeading">
- <div class="titlebar"><h2 id="guideHeading">战术数据链 TACLINK <small>v1.2.1 · LONGXB</small></h2><button class="ghost" id="guideClose" aria-label="关闭">×</button></div>
+ <div class="titlebar"><h2 id="guideHeading">战术数据链 TACLINK <small>v1.3.0 · LONGXB</small></h2><button class="ghost" id="guideClose" aria-label="关闭">×</button></div>
  <div class="dialogMain"><div class="seg" id="guideTabs"><button id="guideHelp" aria-pressed="true">使用说明</button><button id="guideLicenses" aria-pressed="false">第三方许可</button></div><div id="guideText" tabindex="0"></div></div>
 </dialog>
 </main>

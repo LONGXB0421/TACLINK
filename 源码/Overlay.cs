@@ -32,7 +32,7 @@ namespace Squad {
             return new Rectangle(area.Left+x,area.Top+y,w,h);
         }
         public string Corner="br",Stamp="always";
-        public bool MiniMap=true;
+        public bool MiniMap=true,AimFire=true,Detail=true;
         public Dictionary<string,int> Codes=new Dictionary<string,int>{
             {"fire",119},{"panel",113},{"older",37},{"newer",39},{"hide",40},{"latest",38},{"peek",115},{"mates",117},{"undo",120}
         };
@@ -57,6 +57,8 @@ namespace Squad {
             s.OffsetX=Range(msg.Num("offsetX"),0,10000,9800);
             s.OffsetY=Range(msg.Num("offsetY"),0,10000,9750);
             s.MiniMap=msg.Flag("minimap");
+            s.AimFire=!msg.ContainsKey("aimFire")||msg.Flag("aimFire");
+            s.Detail=!msg.ContainsKey("detail")||msg.Flag("detail");
             object buttons;
             if(msg.TryGetValue("keys",out buttons)){
                 var bindings=buttons as Dictionary<string,object>;
@@ -112,7 +114,7 @@ namespace Squad {
             Author=nick;Voice=packet[8]!=0;Bytes=packet.Length-ReportPacket.Prefix;ProcessingMs=ReportPacket.Age(packet);
             stream=new MemoryStream(packet,ReportPacket.Prefix,packet.Length-ReportPacket.Prefix,false);
             Photo=Image.FromStream(stream,false,true);
-            if(Photo.Width!=768||Photo.Height!=432){Dispose();throw new InvalidDataException("错误报点尺寸");}
+            if(!ReportPacket.ValidSize(Photo.Width,Photo.Height)){Dispose();throw new InvalidDataException("错误报点尺寸");}
         }
         public void Dispose(){Photo.Dispose();stream.Dispose();}
         public void Draw(Graphics g,Size size,OverlaySettings settings,long now,bool old,bool zoom){
@@ -120,8 +122,14 @@ namespace Squad {
             g.InterpolationMode=InterpolationMode.Bilinear;
             g.DrawImage(Photo,new Rectangle(0,0,w,h));
             int seconds=(int)Math.Max(0,now-At)/1000;
-            using(var pen=new Pen(Color.FromArgb(255,46,53),Math.Max(2f,w/200f))){
-                if(seconds>=8||old)pen.DashStyle=DashStyle.Dash;
+            float stroke=Math.Max(2f,Math.Min(3f,w/250f));
+            using(var shadow=new Pen(Color.FromArgb(155,15,10,10),stroke+2))
+            using(var pen=new Pen(Color.FromArgb(255,54,52),stroke)){
+                if(seconds>=8||old){
+                    pen.DashStyle=DashStyle.Dash;
+                    shadow.DashPattern=new[]{3*stroke/(stroke+2),stroke/(stroke+2)};
+                }
+                g.DrawRectangle(shadow,(w-side)/2,(h-side)/2,side,side);
                 g.DrawRectangle(pen,(w-side)/2,(h-side)/2,side,side);
             }
             if(settings.Stamp=="off"||settings.Stamp=="peek"&&!zoom)return;

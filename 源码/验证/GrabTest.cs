@@ -29,7 +29,7 @@ class GrabTest:Form {
       text=String.Format("center {0} edge {1} size {2} x {3}, {4} bytes, {5} ms, packet valid {6}",photo.GetPixel(384,216),photo.GetPixel(14,14),photo.Width,photo.Height,b.Length,ms,ReportPacket.Valid(p));
      }
     }
-    File.WriteAllText(file,text+Environment.NewLine);
+    File.WriteAllText(file,text+" mapped="+FrameGrab.MappedFrames+Environment.NewLine);
     for(int i=0;i<6;i++){
      timer.Restart();byte[] image=await Task.Run(()=>FrameGrab.TestOnlyWindow(hwnd));
      long elapsed=timer.ElapsedMilliseconds;

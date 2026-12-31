@@ -25,7 +25,7 @@ function Invoke-SquadCheck([string]$Unit,[string[]]$Files){
 function Invoke-WindowCheck([string]$Target,[string]$LogName,[string]$Expected){
     $program=Join-Path $tempFolder $Target
     $process=Start-Process -FilePath $program -WindowStyle Hidden -WorkingDirectory $tempFolder -PassThru
-    if(!$process.WaitForExit(55000)){$process.Kill();throw "自测超时 $Target"}
+    if(!$process.WaitForExit(110000)){$process.Kill();throw "自测超时 $Target"}
     $log=[IO.File]::ReadAllText((Join-Path $tempFolder $LogName))
     Write-Output $log
     if($process.ExitCode -ne 0 -or !$log.Contains($Expected)){throw "自测失败 $Target"}
@@ -34,8 +34,15 @@ try{
     Invoke-SquadCheck 'RoomTest' $base
     Invoke-SquadCheck 'CaptureTest' $capture
     Invoke-SquadCheck 'ScheduleTest' $capture
-    Invoke-SquadCheck 'MicTest' @("$src\SpeechTrigger.cs","$src\Microphones.cs")
-    Invoke-SquadCheck 'MediaTest' ($base+@("$src\SpeechTrigger.cs","$src\Microphones.cs","$src\Overlay.cs","$src\FrameGrab.cs"))
+    $lib=Join-Path (Split-Path $src -Parent) '运行库'
+    & (Join-Path $src '还原依赖.ps1') -CheckOnly
+    & (Join-Path $src '打包语音.ps1') -Target "$lib\Voice.zip"
+    $oldFlags=$flags
+    $flags+=@('/r:System.IO.Compression.dll',"/win32manifest:$src\应用清单.manifest","/resource:$src\voice-models.json,voiceManifest","/resource:$src\普通话读音.txt,mandarin","/resource:$lib\Voice.zip,voiceBundle")
+    $voice=@("VoiceNative","VoiceAssets","VoiceEngine","VoiceModel","Preferences","Position","Microphones","ReportPacket","Overlay","SpeechTrigger")|ForEach-Object {"$src\$_.cs"}
+    Invoke-SquadCheck 'MicTest' $voice
+    $flags=$oldFlags
+    Invoke-SquadCheck 'MediaTest' ($base+@("$src\Overlay.cs","$src\FrameGrab.cs"))
     & $csc @flags /target:winexe "/out:$tempFolder\GrabTest.exe" "$PSScriptRoot\GrabTest.cs" "$src\FrameGrab.cs" "$src\ReportPacket.cs"
     if($LASTEXITCODE -ne 0){throw '窗口采集验证编译失败'}
     Invoke-WindowCheck 'GrabTest.exe' 'grab-test.txt' 'packet valid True'

@@ -27,6 +27,12 @@ class RoomTest{
     catch(InvalidDataException){rejected=true;}Check(rejected,"拒绝错误密码");
     using(var b=Join(h,"B","demoOnly",v=>{var s=Data.Json(v);if(s.Contains("\"point\"")){last=s;Interlocked.Increment(ref seen);}if(s.Contains("\"withdraw\""))Interlocked.Increment(ref clear);}))
     using(var c=Join(h,"C","demoOnly",v=>{if(Data.Json(v).Contains("\"point\""))Interlocked.Increment(ref seenC);})){
+     Wait(()=>a.Detail&&b.Detail&&c.Detail,"新版全员支持高清");
+     using(var legacy=new Peer(h.Invite,"Old","demoOnly","",x=>{},()=>{},null,null,false)){
+       legacy.Start();
+       Wait(()=>!a.Detail&&!b.Detail&&!c.Detail&&!legacy.Detail,"无高清能力的队友进房后自动切换兼容尺寸");
+     }
+     Wait(()=>a.Detail&&b.Detail&&c.Detail,"旧客户端离开后恢复高清");
      Check(!a.Offer(f,2,1,300,false,()=>true),"未启用时不传位置");
      a.SetEnabled(true);b.SetEnabled(true);Thread.Sleep(110);
      Check(a.Offer(f,2,1,414,false,()=>true),"房主确认 14 B 位置");

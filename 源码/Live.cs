@@ -38,10 +38,13 @@ namespace Squad {
             if(!active)HideAll();
             else if(!allow&&nearby!=null)nearby.Hide();
         }
-        void HideAll(){
+        void HideAll(IntPtr entering=default(IntPtr)){
             if(display!=null&&display.Visible)display.Hide();
             if(nearby!=null&&nearby.Visible)nearby.Hide();
+            if(utteranceTarget!=IntPtr.Zero){utteranceTarget=IntPtr.Zero;EndLead();}
             activeWindow=IntPtr.Zero;buttons.Clear();holding=matesKey=false;
+            // Raw Input can beat the 15 ms foreground poll on a rapid return to the target.
+            if(entering==IntPtr.Zero||entering!=aimWindow)ResetAim(IntPtr.Zero);
         }
         bool ForwardRoom(object value){
             try{
@@ -52,14 +55,16 @@ namespace Squad {
         void ReadOptions(Dictionary<string,object> msg){
             var settings=OverlaySettings.Read(msg);
             if(uploader!=null&&settings.Codes.Values.Contains(positionKey+111))throw new InvalidOperationException("对局按键与定位专用键冲突，请更换按键");
-            style=settings;refresh=true;
+            style=settings;ConfigureMouse();refresh=true;
         }
         void SetReports(bool turnOn){
             if(turnOn&&!localTrial&&(link==null||!link.Connected))throw new InvalidOperationException("请先加入或建立房间");
             if(reporting==turnOn)return;
-            reportGeneration++;reporting=turnOn;
+            reportGeneration++;reporting=turnOn;ConfigureMouse();lastTrigger=-1200;
+            if(turnOn)Task.Run(()=>{if(reporting)FrameGrab.Warm();});
             if(!turnOn){
                 localTrial=false;StopListening();
+                Task.Run(()=>{if(!reporting)FrameGrab.Release();});
                 if(display!=null)display.Hide();
                 foreach(var shot in shots)shot.Dispose();shots.Clear();
                 boardHidden=true;holding=false;pinned=false;unseen=false;selection=0;previewUntil=0;
@@ -68,78 +73,37 @@ namespace Squad {
             PollMode();
             Publish(new{kind="reports",value=reporting,trial=localTrial});
         }
-        readonly Dictionary<string,LocalMic> physicalInputs=new Dictionary<string,LocalMic>();
-        int micVersion;
-        async void ListMics(){
-            if(ending||!reporting||listener!=null)return;
-            int request=++micVersion;
-            physicalInputs.Clear();
-            var list=new List<LocalMic>();
-            try{list=await Task.Run(()=>MicHardware.Choices());}catch{}
-            if(ending||!reporting||listener!=null||request!=micVersion)return;
-            foreach(var m in list)physicalInputs.Add(m.Key,m);
-            Publish(new{kind="micList",choices=list.Select(m=>new{key=m.Key,name=m.Name}).ToArray()});
-        }
-        void StopListening(){
-            SpeechTrigger old=listener;listener=null;
-            if(old!=null){old.Dispose();Publish(new{kind="microphone",value=false});}
-            if(!reporting){micVersion++;physicalInputs.Clear();}
-        }
-        void SetSpeech(Dictionary<string,object> msg){
-            if(!msg.Flag("value")){StopListening();return;}
-            if(listener!=null)throw new InvalidOperationException("请先关闭正在使用的麦克风");
-            if(!reporting||!msg.Flag("confirmed"))throw new InvalidOperationException("请先开启报点，再手动开启麦克风");
-            if(generalMode&&(target==null||!target.Valid()))throw new InvalidOperationException("请先选择报点窗口");
-            LocalMic picked;
-            if(!physicalInputs.TryGetValue(msg.Str("mic"),out picked))throw new InvalidOperationException("请选择本机实体麦克风，不能使用系统混音或虚拟输入。");
-            string words=msg.Str("words");int confidence=msg.Num("threshold");
-            if(confidence<50||confidence>95||words.Length>80)throw new InvalidOperationException("请检查口令和识别阈值");
-            SpeechTrigger mine=null;
-            try{
-                mine=new SpeechTrigger(words,confidence,()=>Post(()=>{
-                    if(listener==mine&&mine.Listening&&reporting&&TargetInFront()!=IntPtr.Zero)Trigger(true);
-                }));
-                listener=mine;
-                mine.Begin(picked,()=>Post(()=>{
-                    if(listener==mine&&mine.Listening)Publish(new{kind="microphone",value=true});
-                }),message=>Post(()=>{
-                    if(listener!=mine)return;
-                    StopListening();physicalInputs.Clear();
-                    Publish(new{kind="micLost",message=message});
-                }));
-            }catch(InvalidOperationException e){
-                StopListening();
-                if(e.Message.StartsWith("未找到")||e.Message.StartsWith("请填写"))throw;
-                throw new InvalidOperationException("无法启动语音，请检查已选麦克风、中文语音包和系统权限");
-            }catch{StopListening();throw new InvalidOperationException("语音不可用，请检查所选麦克风和中文识别器。");}
-        }
         void LiveNotice(string message,bool bad){
             Publish(new{kind="liveInfo",message=message,bad=bad});
         }
-        void Trigger(bool fromSpeech){
+        bool Trigger(bool fromSpeech){
             var client=link;bool trial=localTrial;
-            if(!reporting||!trial&&(client==null||!client.Reporting))return;
+            if(!reporting||!trial&&(client==null||!client.Reporting))return false;
             var source=target;
             var handle=TargetInFront();
 #if APP_TESTS
             if(!generalMode||!WindowChoice.OwnFixtures.Contains(handle))handle=IntPtr.Zero;
 #endif
             if(handle==IntPtr.Zero){
-                LiveNotice(generalMode?"请切到所选窗口后使用报点键，未截取其他窗口。":"请切回塔科夫，用快捷键或口令报点。未截取其他窗口。",false);return;
+                LiveNotice(generalMode?"请切到所选窗口后使用报点键，未截取其他窗口。":"请切回塔科夫，用快捷键或口令报点。未截取其他窗口。",false);return false;
             }
             long time=liveTime.ElapsedMilliseconds;
-            if(time-lastTrigger<(fromSpeech?1000:300)||Interlocked.Exchange(ref captureBusy,1)!=0)return;
-            lastTrigger=time;int version=reportGeneration,id=++serial,binding=sourceVersion;
+            if(time-lastTrigger<(fromSpeech?1000:300)||Interlocked.Exchange(ref captureBusy,1)!=0)return false;
+            lastTrigger=time;
+            bool detail=style.Detail&&(trial||client.Detail);
+            var pre=fromSpeech?TakeLead(time,handle,detail):null;
+            if(pre!=null)time=pre.At;
+            int version=reportGeneration,id=++serial,binding=sourceVersion;
             Func<bool> same=()=>!ending&&reporting&&version==reportGeneration&&binding==sourceVersion&&
                 (trial?localTrial:client.Reporting);
             Task.Run(()=>{
                 try{
                     if(!same())return;
-                    byte[] pic=source==null?FrameGrab.Take(handle,same):
-                        FrameGrab.TakeSelected(source.Item,()=>same()&&source.InFront());
+                    byte[] pic=pre!=null?pre.Jpeg:source==null?FrameGrab.Take(handle,same,detail):
+                        FrameGrab.TakeSelected(source.Item,()=>same()&&source.InFront(),detail);
                     int elapsed=(int)(liveTime.ElapsedMilliseconds-time);
                     if(!same())return;
-                    if(pic==null||elapsed>2500||source!=null&&!source.InFront()){
+                    if(pic==null||elapsed>2500||source!=null&&!source.InFront()||pre!=null&&ForegroundGame.Active()!=handle){
                         Post(()=>{if(same())LiveNotice("本次没有获取有效的目标画面，未发图。请确认窗口可见且在前台。",true);});
                         return;
                     }
@@ -155,8 +119,9 @@ namespace Squad {
                     System.Diagnostics.Debug.WriteLine(error.GetType().Name);
 #endif
                     Post(()=>{if(same())LiveNotice("系统无法获取本次窗口画面，未发图。",true);});
-                }finally{Interlocked.Exchange(ref captureBusy,0);}
+                }finally{if(pre!=null)Array.Clear(pre.Jpeg,0,pre.Jpeg.Length);Interlocked.Exchange(ref captureBusy,0);}
             });
+            return true;
         }
         // Publish the original JPEG locally before the TLS write can wait for anyone.
         // Slot zero in the packet stays untouched until the room assigns the sender.
@@ -198,8 +163,8 @@ namespace Squad {
             Receipt(shot,label);
             if(shots.FirstOrDefault(s=>s.Slot==link.Id)!=shot)return;
             string note=forwarded==-2?"房间已确认报点":forwarded<0?"本次报点未转发，请重新报点。":
-                forwarded==0?"仅自己可见。当前没有其他成员开启对局报点。":"房间已向 "+forwarded+" 名队友转发报点。";
-            if(forwarded!=-1)note+="  "+Math.Ceiling(shot.Bytes/1024.0)+" KB · 取图和压缩 "+shot.ProcessingMs+" ms";
+                forwarded==0?"仅自己可见。当前没有其他成员开始报点。":"房间已向 "+forwarded+" 名队友转发报点。";
+            if(forwarded!=-1)note+="  "+Math.Ceiling(shot.Bytes/1024.0)+" KB · "+shot.Photo.Width+" × "+shot.Photo.Height+" · "+(shot.Voice?"取图至预览 ":"取图和压缩 ")+shot.ProcessingMs+" ms";
             LiveNotice(note,forwarded==-1);
         }
         void Recall(BoardShot shot){
@@ -320,11 +285,12 @@ namespace Squad {
                     if(!size.IsEmpty&&size!=lastGameSize){lastGameSize=size;DescribeTarget("",true);}
                 }
                 if(activeWindow!=playing){
-                    HideAll();activeWindow=playing;
+                    HideAll(playing);activeWindow=playing;
                     if(playing!=IntPtr.Zero)foreach(var key in style.Codes)if(ForegroundGame.Down(key.Value))buttons.Add(key.Key);
                 }
             }
             if(activeWindow==IntPtr.Zero||h!=activeWindow||generalMode&&(target==null||!target.InFront())){HideAll();return;}
+            if(mouseListening&&!rawMouse&&aimClick.Poll(ForegroundGame.Down(2),ForegroundGame.Down(1)))Trigger(false);
             bool mod=ForegroundGame.Down(0x11)||ForegroundGame.Down(0x12)||ForegroundGame.Down(0x5b)||ForegroundGame.Down(0x5c);
             foreach(var k in style.Codes){
                 if(k.Key=="mates"&&!allow||k.Key!="mates"&&k.Key!="panel"&&!reporting)continue;

@@ -4,6 +4,7 @@ namespace Squad {
     // A different message type, permission and payload from the 14/16 byte location.
     internal static class ReportPacket {
         public const int MaxJpeg=60000,Prefix=9,Max=MaxJpeg+Prefix;
+        public static bool ValidSize(int w,int h){return w==768&&h==432||w==1152&&h==648;}
         public static int Number(byte[] b){return BitConverter.ToInt32(b,2);}
         public static int Age(byte[] b){return b[6]+(b[7]<<8);}
         public static byte[] Build(byte[] image,int id,int elapsed,bool fromVoice){
@@ -30,7 +31,7 @@ namespace Squad {
                 if(marker==0xc0){
                     if(sizeOK||n!=17||b[p+2]!=8||b[p+7]!=3)return false;
                     int h=(b[p+3]<<8)+b[p+4],w=(b[p+5]<<8)+b[p+6];
-                    if(w!=768||h!=432)return false;
+                    if(!ValidSize(w,h))return false;
                     sizeOK=true;
                 }else if(marker==0xda){
                     if(!sizeOK||n!=12)return false;

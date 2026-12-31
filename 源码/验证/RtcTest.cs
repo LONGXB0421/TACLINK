@@ -40,16 +40,17 @@ namespace Squad{
     }
     async Task Broadcast(int seed,bool voice){
         var remote=link;
+        Check(remote.Detail,"both clients negotiate HD support");
         var packet=await Task.Run(()=>{
-            using(var pic=new Bitmap(768,432)){
+            using(var pic=new Bitmap(1152,648)){
                 var r=new Random(seed);
                 using(var g=Graphics.FromImage(pic)){
                     g.Clear(Color.DarkCyan);
-                    for(int i=0;i<4700;i++)using(var brush=new SolidBrush(Color.FromArgb(r.Next(256),r.Next(256),r.Next(256))))
-                        g.FillRectangle(brush,r.Next(768),r.Next(432),r.Next(8,40),r.Next(8,40));
-                    g.FillRectangle(voice?Brushes.Gold:Brushes.Lime,342,173,84,86);
+                    for(int i=0;i<(voice?4700:330);i++)using(var brush=new SolidBrush(Color.FromArgb(r.Next(256),r.Next(256),r.Next(256))))
+                        g.FillRectangle(brush,r.Next(1152),r.Next(648),r.Next(8,40),r.Next(8,40));
+                    g.FillRectangle(voice?Brushes.Gold:Brushes.Lime,534,281,84,86);
                 }
-                byte[] data=FrameGrab.Shrink(pic);
+                byte[] data=FrameGrab.Shrink(pic,remote.Detail);
                 return ReportPacket.Build(data,seed,23,voice);
             }
         });
@@ -93,7 +94,7 @@ namespace Squad{
             await Broadcast(90501,false);
             await Until(()=>shots.Any(s=>s.Serial==81002&&s.Slot==2&&s.Voice),"host received remote report");
             using(var b=new Bitmap(shots.First(v=>v.Serial==81002).Photo)){
-                Color c=b.GetPixel(384,216);Check(c.R>170&&c.G>155&&c.B<80,"host decoded golden marker");
+                Check(b.Width==768&&b.Height==432,"dense image adapts to 768 x 432 under the same byte budget");Color c=b.GetPixel(384,216);Check(c.R>170&&c.G>155&&c.B<80,"host decoded golden marker");
             }
             await JS("$('teamTab').click();$('tmEnable').click()");
             await Until(()=>mapOverlay.Count>0,"only coordinates received over WebRTC",18000);
@@ -105,7 +106,7 @@ namespace Squad{
         }else{
             await Until(()=>shots.Any(s=>s.Serial==90501&&s.Slot==1),"guest received encrypted report");
             using(var b=new Bitmap(shots.First(v=>v.Serial==90501).Photo)){
-                Color c=b.GetPixel(384,216);Check(c.G>170&&c.R<70&&c.B<80,"guest decoded green marker");
+                Check(b.Width==1152&&b.Height==648,"HD packet decoded at 1152 x 648");Color c=b.GetPixel(576,324);Check(c.G>170&&c.R<70&&c.B<80,"guest decoded green marker");
             }
             await Broadcast(81002,true);
             await JS("$('teamTab').click();$('tmEnable').click()");

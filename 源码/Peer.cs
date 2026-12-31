@@ -23,7 +23,8 @@ namespace Squad {
         int awaitingRound;
         volatile bool closed;
         volatile int map,epoch,id;
-        volatile bool enabled,reports;
+        volatile bool enabled,reports,detail;
+        public bool Detail{get{return detail&&!closed;}}
         public Action<byte[]> OnReport;
         public Action<int,int> OnReceipt;
         public bool Reporting{get{return reports&&!closed;}}
@@ -34,7 +35,7 @@ namespace Squad {
         internal static bool RemoteInvite(string value){
             return value!=null&&value.Length==79&&System.Text.RegularExpressions.Regex.IsMatch(value,@"\AP1/[a-f0-9]{32}/[a-zA-Z0-9_-]{43}\z");
         }
-        public Peer(string invite,string nickname,string password,string hostToken,Action<object> report,Action stop,Stream dataChannel=null,string hostInvite=null) {
+        public Peer(string invite,string nickname,string password,string hostToken,Action<object> report,Action stop,Stream dataChannel=null,string hostInvite=null,bool supportsDetail=true) {
             string[] parts=invite.Trim().Split('/');
             IPAddress ip=null;int port=0;
             if(dataChannel==null){
@@ -52,13 +53,13 @@ namespace Squad {
                     pipe=new Link(tcp,parts[3]);
                 }else pipe=new Link(dataChannel,parts[2]);
                 pipe.ClientHello();
-                pipe.Send(new{op="join",nickname=Data.Limit(nickname,10),password=password,admin=hostToken});
+                pipe.Send(new{op="join",nickname=Data.Limit(nickname,10),password=password,admin=hostToken,detail=supportsDetail});
                 var first=pipe.ReadJson(4096);
                 if(first.Str("kind")!="roster")throw new InvalidDataException(first.Str("message","房主未接受连接"));
                 id=first.Num("slot");map=first.Num("map");epoch=first.Num("epoch");
                 if(id<1||id>5||!Data.MapOK(map))throw new InvalidDataException("房间信息无效");
                 pipe.Ready();
-                Initial=first;
+                detail=first.Flag("detail");Initial=first;
                 timer=new Timer(_=>Send(new{op="ping"}),null,25000,25000);
             }catch{if(pipe!=null)pipe.Dispose();if(tcp!=null)tcp.Close();if(dataChannel!=null)dataChannel.Dispose();throw;}
         }
@@ -90,6 +91,7 @@ namespace Squad {
                             continue;
                         }
                         if(kind=="roster"){
+                            detail=obj.Flag("detail");
                             if(obj.Num("slot")!=id||!Data.MapOK(obj.Num("map")))break;
                             if(obj.Num("epoch")!=epoch||map!=obj.Num("map")){
                                 map=obj.Num("map");epoch=obj.Num("epoch");stopUploads();lock(sync){accepted=false;ack.Set();}
