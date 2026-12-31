@@ -31,6 +31,28 @@ namespace Squad {
             }catch(NetworkInformationException){}
             return a.ToArray();
         }
+        // Expose only recognised adapter types to the local chooser, never device names.
+        public static object[] BackupRoutes(){
+#if APP_TESTS
+            return new object[]{new{ip="127.0.0.1",label="本机验证"}};
+#else
+            var list=new List<object>();
+            var seen=new HashSet<string>();
+            try{
+                foreach(var ni in NetworkInterface.GetAllNetworkInterfaces()){
+                    if(ni.OperationalStatus!=OperationalStatus.Up)continue;
+                    string text=(ni.Name+" "+ni.Description).ToLowerInvariant();
+                    string label=text.Contains("tailscale")?"Tailscale":text.Contains("zerotier")?"ZeroTier":text.Contains("wireguard")?"WireGuard":"私网";
+                    foreach(var u in ni.GetIPProperties().UnicastAddresses){
+                        if(!Private(u.Address)||IPAddress.IsLoopback(u.Address))continue;
+                        string value=u.Address.ToString();
+                        if(seen.Add(value))list.Add(new{ip=value,label=label});
+                    }
+                }
+            }catch(NetworkInformationException){}
+            return list.ToArray();
+#endif
+        }
         public static byte[] Random(int count){
             var bytes=new byte[count];
             using(var rng=RandomNumberGenerator.Create())rng.GetBytes(bytes);
@@ -114,6 +136,8 @@ namespace Squad {
         readonly object gate=new object();
         readonly List<Link> users=new List<Link>();
         readonly TcpListener listener;
+        volatile TcpListener alternate;
+        public string BackupInvite{get;private set;}
         readonly X509Certificate2 cert;
         readonly string title;
         readonly string admin=Convert.ToBase64String(Net.Random(24));
@@ -136,7 +160,7 @@ namespace Squad {
             try{
                 listener.Start(10);
                 Invite="T1/"+ip+"/"+((IPEndPoint)listener.LocalEndpoint).Port+"/"+Net.Pin(cert);
-                Background(Accept);
+                Background(()=>Accept(listener));
             }catch{cert.Dispose();throw;}
         }
         byte[] Hash(string pass){
@@ -161,15 +185,46 @@ namespace Squad {
                 return true;
             }
         }
-        void Accept(){
-            while(!closed){
+        // The ordinary public invitation always stays unchanged. The second listener is
+        // created only by the room owner, on exactly one local IPv4 interface.
+        public string StartBackup(string ip){
+            if(closed||alternate!=null)throw new InvalidOperationException("当前房间不能再开启备用入口。");
+            IPAddress addr;
+            if(!IPAddress.TryParse(ip,out addr)||!Net.Private(addr)||!Net.Addresses().Contains(ip))
+                throw new InvalidOperationException("请刷新并选择已连接的私网地址。");
+#if APP_TESTS
+            if(!IPAddress.IsLoopback(addr))throw new InvalidOperationException("验证程序只允许本机回环。");
+#else
+            if(IPAddress.IsLoopback(addr))throw new InvalidOperationException("仅本机地址不能用于备用邀请。");
+#endif
+            var secondary=new TcpListener(addr,0);
+            try{
+                secondary.Start(6);
+                var share="T1/"+ip+"/"+((IPEndPoint)secondary.LocalEndpoint).Port+"/"+Net.Pin(cert);
+                alternate=secondary;BackupInvite=share;
+                Background(()=>Accept(secondary));
+                return share;
+            }catch{
+                alternate=null;BackupInvite=null;
+                try{secondary.Stop();}catch{}
+                throw new InvalidOperationException("无法监听这个地址，请刷新网卡或检查防火墙。");
+            }
+        }
+        public void StopBackup(){
+            var active=alternate;
+            alternate=null;BackupInvite=null;
+            if(active!=null)try{active.Stop();}catch{}
+        }
+        bool Accepting(TcpListener via){return !closed&&(via==listener||via==alternate);}
+        void Accept(TcpListener via){
+            while(Accepting(via)){
                 try{
-                    TcpClient sock=listener.AcceptTcpClient();
+                    TcpClient sock=via.AcceptTcpClient();
                     var ip=((IPEndPoint)sock.Client.RemoteEndPoint).Address;
-                    if(!Net.Private(ip)||waiting>=8||!Permit(ip.ToString())){sock.Close();continue;}
+                    if(!Accepting(via)||!Net.Private(ip)||waiting>=8||!Permit(ip.ToString())){sock.Close();continue;}
                     Interlocked.Increment(ref waiting);
-                    Background(()=>Serve(sock));
-                }catch{if(!closed)Thread.Sleep(100);}
+                    Background(()=>Serve(sock,null,via));
+                }catch{if(Accepting(via))Thread.Sleep(100);}
             }
         }
         // Incoming data channels are admitted to the same authenticated room protocol.
@@ -184,7 +239,7 @@ namespace Squad {
         }
         void Roster(){foreach(var c in users)c.TrySend(State(c));}
         void ClearPoint(int id){foreach(var c in users)if(c.Enabled)c.TrySend(new{kind="withdraw",id=id});}
-        void Serve(TcpClient sock,Stream channel=null){
+        void Serve(TcpClient sock,Stream channel=null,TcpListener via=null){
             Link c=null;bool added=false;
             try{
                 c=channel==null?new Link(sock,null):new Link(channel,null);c.ServerHello(cert);
@@ -194,7 +249,7 @@ namespace Squad {
                 bool host=first.Str("admin")==admin;
                 bool verified=host||MatchPass(first.Str("password"));
                 lock(gate){
-                    if(closed)return;
+                    if(closed||via!=null&&!Accepting(via))return;
                     if(!verified||!host&&locked){c.TrySend(new{kind="error",message="密码不正确或房间已锁定"});return;}
                     if(users.Count>=5||!host&&!users.Any(u=>u.Slot==1)){c.TrySend(new{kind="error",message="房间已满或已关闭"});return;}
                     if(users.Any(u=>u.Nick==who||host&&u.Slot==1)){
@@ -289,6 +344,7 @@ namespace Squad {
         }
         public void Dispose(){
             if(closed)return;closed=true;
+            StopBackup();
             try{listener.Stop();}catch{}
             lock(gate){foreach(var c in users)c.Dispose();users.Clear();}
             cert.Dispose();

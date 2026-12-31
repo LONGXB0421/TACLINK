@@ -100,3 +100,19 @@
  .tm-end{top:9px;left:8px}.tm-bottom{gap:8px;padding:10px 12px}
  .tm-foot{font-size:11px}.tm-form .tm-options button{padding:7px}.tm-board .titlebar{padding:10px}
 }
+
+.room-extra{border:1px solid var(--line);background:#121b19;border-radius:8px;padding:11px 12px;font-size:13px}
+.room-extra summary{cursor:pointer;color:#f2ce6a;font-weight:600}
+.room-extra summary:focus-visible{outline:2px solid var(--positive);outline-offset:4px}
+.room-extra .netFields{display:grid;gap:10px;min-width:0}
+.room-extra[open]>summary{margin-bottom:12px}
+.room-extra input:not([type="checkbox"]),.room-extra select{min-width:0;width:100%;font-size:12px;padding:8px}
+.room-extra small{line-height:1.6}
+#netBackup.active summary{color:var(--positive)}
+#netProgress{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:1px 0}
+#netProgress span{padding-top:6px;border-top:3px solid var(--line);text-align:center;color:var(--faint);font-size:12px;white-space:nowrap}
+#netProgress .done{color:var(--positive);border-color:var(--positive)}
+#netProgress .current{color:#ffdc74;border-color:#ffdc74}
+#netProgress .failed{color:var(--warn);border-color:var(--warn)}
+#netStatus{margin:7px 0 0;line-height:1.65}
+#netRoom .dialogMain{overflow-y:auto}

@@ -184,9 +184,65 @@
    else if(text===sample)receive({kind:'parsed',x:7.86,y:38.06,z:-27.57,yaw:15.3222});
    else status('请在同一桌面软件中验证其他文件名。',true,'tmParsing');
  };
+ // Route selection is local. TURN details never enter invitations, room messages or preferences.
+ function clearRelay(){
+   $('netCustom').checked=false;$('netRelayOnly').checked=false;
+   for(const n of ['netRelayHost','netRelayUser','netRelayPass'])$(n).value='';
+   show('netCustomFields',false);
+ }
+ $('netCustom').onchange=()=>{
+   if(!$('netCustom').checked)clearRelay();
+   else show('netCustomFields',true);
+ };
+ function prepareRelay(){
+   if($('netAdvanced').hidden||!$('netCustom').checked)return true;
+   const url=$('netRelayHost').value.trim(),user=$('netRelayUser').value.trim(),pass=$('netRelayPass').value;
+   if(!window.taclinkRoutes?.prepare(url,user,pass,$('netRelayOnly').checked)){
+     $('netAdvanced').open=true;roomStatus('请填写有效的 TURN 域名和临时凭据。仅支持 turns 加密连接，默认 TCP 443。',true);
+     return false;
+   }
+   clearRelay();$('netAdvanced').open=false;
+   return true;
+ }
+ let joinSession=0;
+ function progress(step,failed=false){
+   show('netProgress',step>0);
+   [...$('netProgress').children].forEach((el,i)=>{
+     el.className=i<step-1?'done':i===step-1?(failed?'failed':'current'):'';
+     if(i===step-1)el.setAttribute('aria-current','step');else el.removeAttribute('aria-current');
+   });
+ }
+ function checkBackup(){
+   $('backupStart').disabled=!$('backupIp').value;
+ }
+ function backupChanged(code=''){
+   const active=!!code;
+   $('backupCode').value=code;$('netBackup').classList.toggle('active',active);
+   txt('netBackupLabel',active?'备用入口已开启 · T1/':'备用邀请 · 局域网或虚拟组网');
+   show('backupLive',active);show('backupPick',!active);checkBackup();
+ }
+ function routes(list){
+   const select=$('backupIp'),prior=select.value;
+   select.replaceChildren(new Option(list.length?'请选择私网地址':'未找到可用私网地址',''));
+   for(const item of list)select.add(new Option(item.label+' · '+item.ip,item.ip));
+   if(list.some(x=>x.ip===prior))select.value=prior;
+   checkBackup();
+ }
+ function askRoutes(){
+   if(roomState?.slot===1&&currentInvite.startsWith('P1/')&&!$('backupCode').value)send('backupRoutes');
+ }
+ $('netBackup').ontoggle=()=>{if($('netBackup').open)askRoutes()};
+ $('backupRefresh').onclick=askRoutes;
+ $('backupIp').onchange=checkBackup;
+ $('backupStart').onclick=()=>{if($('backupIp').value)send('backupStart',{ip:$('backupIp').value})};
+ $('backupStop').onclick=()=>send('backupStop');
+ $('backupCopy').onclick=()=>send('backupCopy');
  function networkType(){
    const create=mode==='create',remote=create?$('netKind').value==='remote':$('netInvite').value.trim().startsWith('P1/');
    show('netKindWrap',create);show('netIpWrap',create&&!remote);
+   show('netAdvanced',remote);if(!remote){clearRelay();$('netAdvanced').open=false}
+   txt('netHelp',create?'建房后可在房间里开备用入口，提供给同一私网或虚拟组网的队友。没有自备中继时，无需在这里填写。':'加入时自动尝试直连和中继，短暂故障重试一次。仍然超时可向房主索取同一私网的 T1/ 备用邀请。');
+   progress(0);
    txt('netGo',create?(remote?'创建异地房间':'创建局域网房间'):'加入房间');
    txt('netAbout',!create&&!$('netInvite').value.trim()?'粘贴房主发来的邀请串，自动识别异地和局域网房间。':
      remote?'通过 PeerJS 匹配，优先直接连接。双方可能获知彼此的网络地址。只邀请信任的队友，建议设密码。':'适合在同一私网内直连。选择 127.0.0.1 只能在本机测试。');
@@ -194,11 +250,12 @@
  function busyRoom(value){
    for(const id of ['netGo','netCreate','netJoin','netKind','netIp','netInvite','netNick','netPassword','netTitle','netMap'])$(id).disabled=value;
    show('netCancel',value);
+   for(const id of ['netCustom','netRelayHost','netRelayUser','netRelayPass','netRelayOnly'])$(id).disabled=value;
  }
  $('netKind').onchange=networkType;$('netInvite').oninput=networkType;
  $('netCancel').onclick=()=>send('cancelJoin');
  function selectRoom(next){
-   mode=next;const create=mode==='create';
+   clearRelay();$('netAdvanced').open=false;mode=next;const create=mode==='create';
    if(!create&&$('netNick').value==='侦察员')$('netNick').value='队员'+Math.floor(10+Math.random()*90);
    flag('netCreate',create);flag('netJoin',!create);txt('netGo',create?'创建房间':'加入房间');
    for(const id of ['netTitleWrap','netMapWrap'])show(id,create);networkType();
@@ -209,6 +266,7 @@
    const joined=isConnected();show('netForm',!joined);show('netManage',joined);
    if(!joined)return;
    const host=roomState.slot===1;
+   show('netBackup',host&&currentInvite.startsWith('P1/'));
    txt('netRoomName',roomState.room);txt('netCapacity',area().name+' · '+members().length+'/5');
    const root=$('netMembers');root.replaceChildren();
    for(const m of members()){
@@ -234,13 +292,15 @@
  if(native)$('roomBtn').addEventListener('click',e=>{e.stopImmediatePropagation();openRoom()},true);
  $('tmRoomOpen').onclick=openRoom;
  $('netClose').onclick=$('netDone').onclick=()=>$('netRoom').close();
- $('netRoom').onclose=()=>{if($('netGo').disabled&&!roomState)send('cancelJoin');$('netPassword').value='';roomStatus('')};
+ $('netRoom').onclose=()=>{clearRelay();window.taclinkRoutes?.reset();if($('netGo').disabled&&!roomState)send('cancelJoin');$('netPassword').value='';roomStatus('')};
  $('netCreate').onclick=()=>selectRoom('create');$('netJoin').onclick=()=>selectRoom('join');
  $('netSubmit').onsubmit=e=>{
    e.preventDefault();if($('netGo').disabled||!native)return;
    const nickname=$('netNick').value.trim(),title=$('netTitle').value.trim(),password=$('netPassword').value,invite=$('netInvite').value.trim();
    if(!nickname||mode==='create'&&!title||mode==='join'&&!invite){roomStatus('请填写昵称、房间名或邀请串。',true);return}
-   $('netPassword').value='';busyRoom(true);
+   window.taclinkRoutes?.reset();
+   if(!prepareRelay())return;
+   $('netPassword').value='';$('netAdvanced').open=false;busyRoom(true);
    send(mode,{nickname,title,password,invite,ip:$('netIp').value,remote:mode==='create'&&$('netKind').value==='remote',map:+$('netMap').value});
  };
  $('netLock').onchange=()=>send('lock',{value:$('netLock').checked});
@@ -263,9 +323,19 @@
      $('netIp').replaceChildren();for(const ip of m.addresses)$('netIp').add(new Option(ip+(ip==='127.0.0.1'?' · 仅本机':' · 局域网'),ip));
      folder=m.folder||'';document.body.dataset.desktop='ready';sync();break;
     case 'folder':folder=m.folder;$('tmBound').checked=false;form();break;
-    case 'connecting':busyRoom(true);roomStatus(m.remote?(m.create?'正在申请异地邀请…':'正在与房主建立加密连接…'):'正在连接本机或局域网房间…');break;
+    case 'connecting':joinSession=m.session;busyRoom(true);progress(m.remote&&!m.create?1:0);
+      roomStatus(m.remote?(m.create?'正在申请异地邀请…':'正在连接匹配服务…'):'正在连接本机或局域网房间…');break;
+    case 'joinStep':
+      if(!$('netGo').disabled||roomState||m.session!==joinSession)break;
+      progress(m.stage);
+      roomStatus((m.retry?'重试 1/1 · ':'')+(['','正在连接匹配服务…','已匹配，等待房主响应…','房主已响应，正在建立数据通道…','通道已连接，正在验证房间…'][m.stage]||''));break;
+    case 'backupRoutes':routes(m.choices||[]);break;
+    case 'backupCopied':roomStatus('备用邀请已复制，请把密码另外告知队员。');break;
+    case 'backupUpdate':
+      backupChanged(m.invite);roomStatus(m.invite?'备用入口已开启。原异地邀请继续有效。':'已停止接受新的备用连接。');
+      if(!m.invite)askRoutes();break;
     case 'rtcInfo':roomStatus(m.offline?'匹配服务重连中，已连接的队友可继续使用。':'异地匹配已恢复。',m.offline);break;
-    case 'connected':currentInvite=m.invite;busyRoom(false);roomStatus('已连接。进房不会自动截图。');break;
+    case 'connected':progress(0);currentInvite=m.invite;busyRoom(false);roomStatus('已连接。进房不会自动截图。');break;
     case 'copied':roomStatus('邀请串已复制。');break;
     case 'roster':{
       if(!Array.isArray(m.members))return;
@@ -277,6 +347,7 @@
       netView();sync();break;
     }
     case 'disconnected':
+      progress(0);clearRelay();window.taclinkRoutes?.reset();backupChanged();routes([]);$('netBackup').open=false;show('netBackup',false);
       roomState=null;currentInvite='';txt('netRoute','');show('netRoute',false);forgetPoints();stopQuick();running=false;waiting=false;
       busyRoom(false);$('tmBound').checked=false;
       if($('tmRound').open)$('tmRound').close();
@@ -300,6 +371,11 @@
     case 'parsed':
       status(m.invalid?'无法识别。请只粘贴原生 PNG 文件名。':'X '+m.x+' · Y '+m.y+' · Z '+m.z+(m.yaw==null?' · 无水平朝向':' · 朝向 '+m.yaw.toFixed(1)+'°（+Z 为 0°）'),!!m.invalid,'tmParsing');break;
     case 'error':case 'rejected':
+      if($('netGo').disabled){
+        window.taclinkRoutes?.reset();
+        const step=Number(/^【联机 ([1-4])】/.exec(m.message||'')?.[1]);
+        if(!$('netProgress').hidden)progress(step||0,true);
+      }
       waiting=false;busyRoom(false);
       if($('netRoom').open)roomStatus(m.message,true);else if(!window.savingSettings)status(m.message,true);
       form();break;

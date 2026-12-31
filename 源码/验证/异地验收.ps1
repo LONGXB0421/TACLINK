@@ -19,7 +19,7 @@ try{
     do{
         Start-Sleep -Milliseconds 250
         $done=($procs|Where-Object {!$_.HasExited}|Measure-Object).Count
-    }while($done -and $timer.Elapsed.TotalSeconds -lt 101)
+    }while($done -and $timer.Elapsed.TotalSeconds -lt 145)
     $ok=$true
     foreach($role in @('Host','Guest')){
         $log=Join-Path $dir ($role+'Check.txt')

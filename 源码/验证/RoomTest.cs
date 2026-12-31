@@ -12,6 +12,33 @@ class RoomTest{
  }
  static void Main(){
   Console.OutputEncoding=System.Text.Encoding.UTF8;
+  Check(Net.Private(System.Net.IPAddress.Parse("100.64.0.1"))&&Net.Private(System.Net.IPAddress.Parse("100.127.255.253"))&&!Net.Private(System.Net.IPAddress.Parse("100.128.0.1")),"虚拟组网地址范围");
+  using(var h=new RoomHost("127.0.0.1","Mixed",2,"room-pass"))
+  using(var home=Join(h,"A","",_=>{})){
+    string primary=h.Invite;
+    Check(String.IsNullOrEmpty(h.BackupInvite),"进房不会开放备用端口");
+    bool refused=false;
+    try{h.StartBackup("0.0.0.0");}catch(InvalidOperationException){refused=true;}
+    Check(refused,"拒绝监听全部网卡");
+    var share=h.StartBackup("127.0.0.1");
+    Check(share!=primary&&share.Split('/')[3]==primary.Split('/')[3]&&h.Invite==primary&&!share.Contains("room-pass"),"备用入口共享同一证书且原邀请不变");
+    bool rejected=false;
+    try{using(var guest=new Peer(share,"guest","wrong","",_=>{},()=>{})){}}
+    catch(InvalidDataException){rejected=true;}
+    Check(rejected,"备用入口仍检查房间密码");
+    using(var guest=new Peer(share,"Guest","room-pass","",_=>{},()=>{})){
+        guest.Start();Check(guest.Id==2&&guest.Connected&&!guest.Reporting,"备用邀请进入原房间且默认不报点");
+        h.StopBackup();
+        Check(h.BackupInvite==null&&guest.Connected&&home.Connected,"停止备用入口不踢掉已连接队员");
+        bool stopped=false;
+        try{using(var extra=new Peer(share,"guest2","room-pass","",_=>{},()=>{})){}}
+        catch(System.Net.Sockets.SocketException){stopped=true;}catch(TimeoutException){stopped=true;}
+        Check(stopped,"关闭后旧备用邀请不能再用");
+        using(var normal=Join(h,"New","room-pass",_=>{})){
+          Check(normal.Id==3&&guest.Connected,"原邀请仍可接受新成员");
+        }
+    }
+  }
   Fix f,k;
   Check(Fix.Parse("2026-09-04[18-33]_7.86, 38.06, -27.57_-0.03307, -0.13322, 0.00384, -0.99053_21.87 (0).png",out f),"公开文件名样例");
   Console.WriteLine("yaw "+f.Yaw);

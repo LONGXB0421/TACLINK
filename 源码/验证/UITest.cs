@@ -374,6 +374,85 @@ namespace Squad {
         }
         return true;
     }
+    async Task CheckRestrictedNetwork(){
+        // Substitute a local transport in the test WebView. Use the real join form,
+        // native timeout state, cancellation, configuration and progress UI.
+        await JS(@"(()=>{
+          window.preservedPeer=window.Peer;
+          window.routeTest={mode:'blocked',count:0,closed:0,active:0};
+          const test=window.routeTest;
+          window.Peer=class{
+            constructor(id,settings){
+              this.handles={};this.mode=test.mode;this.destroyed=false;
+              test.count++;test.active++;
+              const cfg=settings.config;
+              const urls=cfg.iceServers.flatMap(server=>[server.urls].flat());
+              test.tcp=urls.some(url=>url.endsWith('?transport=tcp'));
+              test.original=urls.some(url=>url.startsWith('turn:')&&!url.includes('?'));
+              test.only=cfg.iceTransportPolicy==='relay'&&urls.length===1&&urls[0]==='turns:relay.example.com:443?transport=tcp'&&cfg.iceServers[0].credential==='test-turn-pass';
+              test.hasCustom=urls.some(url=>url.includes('relay.example.com'));
+              setTimeout(()=>{
+                if(this.destroyed||this.mode==='idle')return;
+                if(this.mode==='signal'){this.handles.error({type:'socket-error'});return}
+                this.handles.open();
+              },35);
+            }
+            on(n,f){this.handles[n]=f}
+            destroy(){this.destroyed=true;test.closed++;test.active--;this.handles.close?.()}
+            connect(peer){
+              const handlers={},events={};
+              const pc={remoteDescription:null,addEventListener:(n,f)=>events[n]=f};
+              setTimeout(()=>{
+                 if(this.destroyed)return;
+                 if(this.mode==='gone'){this.handles.error({type:'peer-unavailable'});return}
+                 if(this.mode!=='silent'){
+                   pc.remoteDescription={type:'answer'};
+                   events.signalingstatechange?.();
+                   events.icecandidateerror?.({url:'turn:test.invalid',errorCode:701});
+                 }
+                 handlers.close();
+              },65);
+              return {peer,serialization:'raw',peerConnection:pc,on:(n,f)=>handlers[n]=f,close:()=>{}};
+            }
+          };
+          $('netJoin').click();
+          $('netInvite').value='P1/'+'c'.repeat(32)+'/'+'a'.repeat(43);
+          $('netInvite').dispatchEvent(new Event('input'));
+          $('netAdvanced').open=true;
+        })()");
+        await TestCondition("!!window.routeTest&&window.Peer!==window.preservedPeer&&!$('netAdvanced').hidden","local transport fixture ready, no public connection");
+        await JS("$('netCustom').click();$('netRelayHost').value='https://wrong.example.com';$('netRelayUser').value='fixture';$('netRelayPass').value='test-turn-pass';$('netGo').click()");
+        await TestCondition("$('netStatus').textContent.includes('有效的 TURN')&&!$('netGo').disabled&&routeTest.count===0","invalid relay endpoint rejected before admission");
+        await JS("$('netRelayHost').value='relay.example.com';$('netRelayOnly').click();$('netGo').click()");
+        await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('联机 3')&&$('netStatus').textContent.includes('指定的加密中继')","restricted relay did not silently fall back to a direct route");
+        await TestCondition("routeTest.count===2&&routeTest.only&&routeTest.active===0&&$('netRelayPass').value===''&&$('netRelayUser').value===''&&!$('netCustom').checked","temporary relay used once for two attempts and then cleared");
+        Check(rtc==null&&link==null&&!reporting&&listener==null&&!joining,"failed relay keeps room, capture and mic offline");
+        await JS("routeTest.mode='blocked';routeTest.count=0;$('netGo').click()");
+        await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('中继协商出错')&&routeTest.count===2","unreachable relay distinguished from a missing host");
+        await TestCondition("routeTest.tcp&&routeTest.original&&!routeTest.hasCustom&&$('netProgress').querySelectorAll('.done').length===2","default UDP and TCP both retained, no temporary credentials reused");
+        await JS("$('netInvite').value='P1/…（演示邀请）';$('netStatus').scrollIntoView({block:'nearest'})");
+        await Snap("network-status");
+        await JS("$('netInvite').value='P1/'+'c'.repeat(32)+'/'+'a'.repeat(43);routeTest.mode='gone';routeTest.count=0;$('netGo').click()");
+        await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('未找到房主')&&routeTest.count===1","server rejection stops immediately without a second attempt");
+        await JS("routeTest.mode='silent';routeTest.count=0;$('netGo').click()");
+        await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('房主未响应')&&routeTest.count===2","unanswered room indicates stage two");
+        await JS("routeTest.mode='signal';routeTest.count=0;$('netGo').click()");
+        await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('联机 1')&&routeTest.count===2","signaling outage indicates stage one");
+        await JS("routeTest.mode='idle';routeTest.count=0;$('netGo').click()");
+        await TestCondition("routeTest.active===1&&$('netGo').disabled","pending connection can be cancelled");
+        await JS("$('netCancel').click()");
+        await TestCondition("routeTest.active===0&&!$('netGo').disabled&&$('netProgress').hidden","cancel clears progress and any active peer");
+        await Task.Delay(850);
+        await TestCondition("routeTest.count===1&&routeTest.active===0","cancel does not wake a late reconnect");
+        await JS("routeTest.mode='signal';routeTest.count=0;$('netGo').click()");
+        await TestCondition("routeTest.count===1&&routeTest.active===0&&$('netStatus').textContent.includes('重试')","first transient failure enters a cancellable retry delay");
+        await JS("$('netCancel').click()");
+        await Task.Delay(850);
+        await TestCondition("routeTest.count===1&&routeTest.active===0&&!$('netGo').disabled","cancel during retry cannot create a stale connection");
+        await JS("$('netAdvanced').open=true;$('netCustom').click();$('netRelayUser').value='extra';$('netRelayPass').value='one-use';$('netInvite').value='T1/';$('netInvite').dispatchEvent(new Event('input'))");
+        await TestCondition("$('netAdvanced').hidden&&!$('netCustom').checked&&!$('netRelayPass').value&&!$('netRelayUser').value","switching to the private invite discards temporary credentials");
+        await JS("window.Peer=window.preservedPeer;delete window.routeTest;delete window.preservedPeer;$('netInvite').value=''");
+    }
     async Task VerifyVoiceAndAim(){
         var a=new LocalMic{Id="USB-A",Name="校验耳麦",Parent=@"USB\fixture1",Form=4};
         var b=new LocalMic{Id="USB-B",Name="校验耳麦",Parent=@"USB\fixture2",Form=4};
@@ -546,7 +625,7 @@ namespace Squad {
             await TestCondition("!$('emptyReport').hidden&&feed.length===0","startup shows no synthetic screenshots");
             Check(Text=="战术数据链 TACLINK","TACLINK desktop title");
             var info=FileVersionInfo.GetVersionInfo(Application.ExecutablePath);
-            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.0.0","EXE metadata credits LONGXB");
+            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.1.0","EXE metadata credits LONGXB");
             await TestCondition("$('productName').textContent.includes('TACLINK')&&$('productName').textContent.includes('战术数据链')&&document.title==='战术数据链 TACLINK'&&document.querySelector('meta[name=author]').content==='LONGXB'","visible product branding and author");
             await Snap("main-native");
             await JS("$('showGuide').click()");
@@ -561,6 +640,7 @@ namespace Squad {
             await JS("$('netJoin').click();$('netInvite').value='P1/missing';$('netGo').click()");
             await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('不完整')","short internet invite rejected locally");
             Check(server==null&&link==null&&rtc==null&&!joining,"failed invite releases offline state");
+            await CheckRestrictedNetwork();
             await JS("$('netCreate').click();$('netNick').value='侦察员';$('netClose').click();window.scrollTo(0,0)");
             await JS("$('tmGap').value='17';$('size').value='32';$('saveSetup').click()");
             await TestCondition("!$('savedInfo').hidden&&$('savedInfo').textContent.includes('已保存')","settings save");

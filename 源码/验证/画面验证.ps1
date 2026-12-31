@@ -5,7 +5,7 @@ $root=[IO.Path]::GetFullPath($OutputDir)
 if(Test-Path -LiteralPath $root){throw '请指定尚不存在的测试输出目录'}
 $builds=[ordered]@{}
 if($LegacySource){$builds['v1.2.1']=(Resolve-Path -LiteralPath $LegacySource).ProviderPath}
-$builds['v1.3.0']=$src
+$builds['v1.3.1']=$src
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sdk=Join-Path $env:WINDIR 'System32\WinMetadata'
 $fx=Split-Path -Parent $csc

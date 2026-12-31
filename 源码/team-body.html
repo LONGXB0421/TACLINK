@@ -99,6 +99,25 @@
         <label class="field" id="netMapWrap">初始地图，仅用于队友位置<select id="netMap"></select></label>
         <label class="field">房间密码（可选）<input type="password" id="netPassword" placeholder="仅用于本房间" autocomplete="new-password" maxlength="48"></label>
         <small id="netAbout"></small>
+        <details id="netAdvanced" class="room-extra" hidden>
+          <summary>校园网与中继</summary>
+          <div class="netFields">
+            <small id="netHelp">加入时自动尝试直连和中继，短暂故障重试一次。仍然超时可向房主索取同一私网的 T1/ 备用邀请。</small>
+            <label class="switch"><input type="checkbox" id="netCustom">使用自己的 TURN 加密中继</label>
+            <div id="netCustomFields" class="netFields" hidden>
+              <label class="field">中继域名或地址<input type="text" id="netRelayHost" placeholder="turns:relay.example.com:443?transport=tcp" maxlength="280" autocomplete="off" spellcheck="false"></label>
+              <div class="tm-fields">
+                <label class="field">临时用户名<input type="text" id="netRelayUser" maxlength="256" autocomplete="off" spellcheck="false"></label>
+                <label class="field">临时密码<input type="password" id="netRelayPass" maxlength="512" autocomplete="new-password"></label>
+              </div>
+              <label class="switch"><input type="checkbox" id="netRelayOnly">仅使用这个中继</label>
+              <small>填写你获准使用的 TURN 临时凭据。不要填房间密码或 API 密钥。仅本次连接使用，服务商可能计费。</small>
+            </div>
+          </div>
+        </details>
+        <div id="netProgress" role="group" aria-label="异地连接进度" hidden>
+          <span>匹配服务</span><span>房主响应</span><span>数据通道</span><span>房间验证</span>
+        </div>
         <button type="submit" class="primary" id="netGo">创建房间</button>
         <button type="button" id="netCancel" hidden>取消连接</button>
       </form>
@@ -113,6 +132,22 @@
       </div>
       <div class="tm-invite"><input type="text" id="netCode" aria-label="邀请串" readonly><button id="netCopy">复制邀请</button></div>
       <small id="netHint"></small>
+      <details id="netBackup" class="room-extra" hidden>
+        <summary id="netBackupLabel">备用邀请 · 局域网或虚拟组网</summary>
+        <div class="netFields">
+          <small>仅供能互相访问的队友。房主和受影响的队员先连到同一私网，其他人继续用原邀请。仅监听选中的本机地址。</small>
+          <div id="backupPick" class="netFields">
+            <div class="tm-invite"><select id="backupIp" aria-label="备用入口地址"></select><button id="backupRefresh" type="button">刷新</button></div>
+            <small>备用邀请含所选私网地址和端口。请核对网卡，只发给信任的队友。</small>
+            <button id="backupStart" type="button" disabled>开启备用入口</button>
+          </div>
+          <div id="backupLive" class="netFields" hidden>
+            <div class="tm-invite"><input id="backupCode" type="text" aria-label="备用邀请串" readonly><button id="backupCopy" type="button">复制备用邀请</button></div>
+            <small>与原房间共用密码和名额。关闭备用入口不影响已连接的队员。</small>
+            <button id="backupStop" type="button">关闭备用入口</button>
+          </div>
+        </div>
+      </details>
       <div class="split tm-room-foot"><button id="netLeave">退出房间</button><button class="primary" id="netDone">完成</button></div>
     </div>
     <p role="status" id="netStatus"></p>

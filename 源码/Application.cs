@@ -109,7 +109,7 @@ namespace Squad {
                 switch(op){
                     case "ready":{
                         var prefs=Preferences.Load();
-                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.0",folder=directory,preferences=prefs});
+                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.1",folder=directory,preferences=prefs});
                         DescribeTarget("");PreparedWords.Prepare(prefs,listener!=null);break;
                     }
                     case "guide":Publish(new{kind="guide",usage=Data.Resource("QuickGuide"),licenses=Bundle.Notices()});break;
@@ -143,6 +143,19 @@ namespace Squad {
                     case "board":ControlBoard(msg.Str("action"));break;
                     case "cancelJoin":if(joining){Disconnect();Publish(new{kind="disconnected"});}break;
                     case "leave": Disconnect();Publish(new{kind="disconnected"});break;
+                    case "backupRoutes":case "backupStart":case "backupStop":case "backupCopy":{
+                        if(link==null||!link.Connected||link.Id!=1||server==null||rtc==null)
+                            throw new InvalidOperationException("仅异地房主可设置备用入口。");
+                        if(op=="backupRoutes"){Publish(new{kind="backupRoutes",choices=Net.BackupRoutes()});break;}
+                        if(op=="backupCopy"){
+                            if(String.IsNullOrEmpty(server.BackupInvite))throw new InvalidOperationException("备用入口已关闭。");
+                            Clipboard.SetText(server.BackupInvite);
+                            Publish(new{kind="backupCopied"});break;
+                        }
+                        if(op=="backupStart")server.StartBackup(msg.Str("ip"));
+                        else server.StopBackup();
+                        Publish(new{kind="backupUpdate",invite=server.BackupInvite??""});break;
+                    }
                     case "copy":
                         if(link==null)throw new InvalidOperationException("还没有房间");
                         Clipboard.SetText(link.Invite);Publish(new{kind="copied"});break;
@@ -185,9 +198,10 @@ namespace Squad {
                     why=>{if(g!=generation)return;Disconnect();Publish(new{kind="disconnected",reason=why});});
                 rtc=net;
             }
-            Publish(new{kind="connecting",remote=remote,create=create});
+            Publish(new{kind="connecting",session=g,remote=remote,create=create});
             Task.Run(()=>{
                 RoomHost host=null;Peer p=null;
+                bool verifying=false;
                 try{
                     Stream wire=null;string shared=null;
                     if(create){
@@ -195,6 +209,7 @@ namespace Squad {
                         invite=host.Invite;
                         if(remote)shared=net.OpenRoom(host);
                     }else if(remote)wire=net.Dial(invite);
+                    verifying=wire!=null;
                     p=new Peer(invite,nickname,password,host==null?"":host.HostToken,
                         value=>Post(()=>{
                             if(g!=generation)return;
@@ -223,7 +238,9 @@ namespace Squad {
                 }catch(Exception ex){
                     if(net!=null)net.Dispose();if(p!=null)p.Dispose();if(host!=null)host.Dispose();
                     string why=ex is InvalidDataException?ex.Message:ex is AuthenticationException?"邀请指纹不匹配或加密连接失败":
-                        remote?"未能连接异地房间，请检查网络、邀请串和房主状态。":ex is TimeoutException||ex is SocketException?"无法连接到房间，请检查地址与局域网":"房间未建立，请检查邀请、主机和连接";
+                        verifying?"数据通道已连通，房间验证未完成。请确认房主在线并重试。":
+                        remote?"未能连接异地房间，请检查网络、邀请串和房主状态。":ex is TimeoutException||ex is SocketException?"无法连到私网地址。请核对备用入口、组网连接与防火墙。":"房间未建立，请检查邀请、主机和连接";
+                    if(verifying)why="【联机 4】"+why;
                     Post(()=>{if(g==generation){rtc=null;joining=false;Error(why);}});
                 }
             });

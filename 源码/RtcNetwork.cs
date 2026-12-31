@@ -80,7 +80,7 @@ namespace Squad {
         string failure;
         bool ready;
         volatile bool ended;
-        int outbound;
+        int outbound,progress;
         public RtcNetwork(int id,Action<object> publish,Func<bool> active,Action<string> closed){
             session=id;post=publish;current=active;lost=closed;
         }
@@ -88,10 +88,12 @@ namespace Squad {
             post(new{kind="rtc",eventName="start",session=session,serving=serving,address=address});
             var elapsed=Stopwatch.StartNew();
             lock(gate){
-                while(!ready&&!ended&&failure==null&&current()&&elapsed.ElapsedMilliseconds<26000)Monitor.Wait(gate,160);
+                // One guest retry (17 s + 600 ms + 23 s), with a separate native cap.
+                int budget=serving?26000:44000;
+                while(!ready&&!ended&&failure==null&&current()&&elapsed.ElapsedMilliseconds<budget)Monitor.Wait(gate,160);
                 if(ended||!current())throw new InvalidDataException("已取消连接");
                 if(failure!=null)throw new InvalidDataException(failure);
-                if(!ready)throw new InvalidDataException("异地连接超时。请检查网络、确认房主在线后重试。");
+                if(!ready)throw new InvalidDataException(Explain(progress>=3?"channel-timeout":progress==2?"host-timeout":"match-timeout"));
             }
         }
         public string OpenRoom(RoomHost owner){
@@ -115,11 +117,15 @@ namespace Squad {
             post(new{kind="rtc",eventName="data",session=session,key=key,body=text});
         }
         static string Explain(string why){
-            if(why=="peer-unavailable")return "找不到异地房间。请确认房主在线，邀请串为本次建房生成。";
+            if(why=="peer-unavailable")return "【联机 2】匹配服务未找到房主。请确认房主在线，使用本次建房的完整 P1/ 邀请。";
+            if(why=="host-timeout")return "【联机 2】已连接匹配服务，房主未响应。请确认房主在线，核对本次邀请。";
+            if(why=="custom-unavailable")return "【联机 3】房主已响应，指定的加密中继未返回可用线路。请核对域名、端口与临时凭据，或取消仅中继。";
+            if(why=="no-relay"||why=="relay-error")return "【联机 3】房主已响应，数据通道超时。"+(why=="relay-error"?"中继协商出错。":"本机未获得中继地址。")+"请换热点对照，或使用同一私网的 T1/ 备用邀请。";
+            if(why=="channel-timeout")return "【联机 3】房主已响应，数据通道未建立。可换热点对照，或请房主开启同一私网的 T1/ 备用入口。";
             if(why=="unavailable-id")return "房间标识被占用，请重建房间。";
             if(why=="browser-incompatible")return "当前 WebView2 不支持 WebRTC，请更新运行时。";
-            if(why=="network"||why=="socket-error"||why=="socket-closed"||why=="server-error")
-                return "无法连接异地匹配服务。请检查网络后重试，也可以使用局域网房间。";
+            if(why=="network"||why=="socket-error"||why=="socket-closed"||why=="server-error"||why=="match-timeout")
+                return "【联机 1】无法连接 PeerJS 匹配服务。请完成网络登录，或用热点对照。仅更换中继无法解决匹配服务不可达。";
             return "异地通道已断开，请检查网络或向房主索取新邀请。";
         }
         // Invoked on the UI thread. 'body' can only be a data chunk for an existing channel.
@@ -127,6 +133,13 @@ namespace Squad {
             if(ended||!current()||msg.Num("session")!=session)return;
             string kind=msg.Str("eventName");int key=msg.Num("key");
             if(kind=="sent"){if(outbound>0)Interlocked.Decrement(ref outbound);return;}
+            if(kind=="progress"&&host==null){
+                int stage=msg.Num("stage");
+                if(stage<1||stage>4)return;
+                lock(gate){if(ready||ended)return;progress=Math.Max(stage,progress);}
+                post(new{kind="joinStep",session,stage,retry=msg.Flag("retry")});
+                return;
+            }
             if(kind=="listening"&&host!=null){lock(gate){ready=true;Monitor.PulseAll(gate);}return;}
             if(kind=="error"){
                 string detail=Explain(msg.Str("reason"));bool wasReady;

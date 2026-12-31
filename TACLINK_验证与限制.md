@@ -1,12 +1,22 @@
-# 战术数据链 TACLINK v1.3.0 · 验证与限制
+# 战术数据链 TACLINK v1.3.1 · 验证与限制
 
 **LONGXB · 2026-12-31 · Windows x64**
 
-本机组合验证通过 365 项，另有 PeerJS 公网匹配验证 38 项。按两份日志中以 PASS 开头的行统计。公网验证在同一台电脑使用两个独立进程。没有打开用户麦克风、截取用户窗口、发送游戏按键或邀请其他人。尚未实测真实对局、实体鼠标开火、真人普通话和异地双机。
+本机组合验证通过 390 项，另有 PeerJS 公网匹配与混合入房验证 48 项。按两份日志中以 PASS 开头的行统计。公网验证在同一台电脑使用两个独立进程。没有打开用户麦克风、截取用户窗口、发送游戏按键或邀请其他人。尚未实测真实对局、实体鼠标开火、真人普通话和异地双机。
+
+## 校园网连接排查
+
+- P1/ 邀请只说明房主曾成功注册房间。队员还要接入匹配服务、得到房主回答、建立 WebRTC 数据通道、通过房间验证。实例见[连接阶段](docs/images/taclink-network.png)。本次通过真实 PeerJS 匹配观测到全部四个阶段，错误密码明确停在第 4 步。
+- 在本机测试 WebView 中替换传输对象，模拟匹配服务故障、房间不存在、房主没有回答、TURN 失败、只用自选中继、取消与重试。加入时对短暂故障最多重试一次，首次连接预算 17 秒，重试前等 600 毫秒，第二次 23 秒。房间验证另行计时。网络错误可提前结束，进度重置时显示重试次数。房间拒绝不会重新拨号。
+- 根据内置 PeerJS 1.5.5 默认配置，对相同的 TURN 地址和端口追加 TCP 选项，保留默认直连和 UDP。单独做过一次本机默认中继检查，18 秒内 UDP 未获得中继地址，TCP 也未获得中继地址并返回 [ICE 错误 701](https://developer.mozilla.org/en-US/docs/Web/API/RTCPeerConnectionIceErrorEvent/errorCode)。这种现象不能证明某位玩家的校园网屏蔽了 UDP，也不能判断全国服务状况。正常直连仍可成功。
+- 自备中继只接受加密的 turns 地址，域名未带端口时用 TCP 443。可从受信任的服务商获取有时效的 TURN 用户名和密码，参考[临时凭据的用法](https://developers.cloudflare.com/realtime/turn/generate-credentials/)。客户端未内置商业中继账号。配置仅用于当次会话，不进入应用设置、房间协议或邀请串。实测覆盖配置、只中继模式、失败与清理，未使用付费服务或实测第三方 TURN 转发。
+- 异地房主可显式加开一个[备用邀请](docs/images/taclink-backup.png)。服务器仅监听所选的本地私网 IPv4 地址，T1/ 邀请包含地址、临时端口和原房间证书指纹。备用通道共用房间密码、锁房、人数与成员权限，不重复创建房间。关闭入口不影响已连接队友。测试版限制绑定回环，正式版禁止将回环或任意地址作为备用入口。
+- 公网匹配测试期间另加一名本机回环成员，P1/ 和 T1/ 成员同时在线。在房主关闭备用入口后，两人仍收到同一份合成画面。另测原邀请保持有效、关闭入口拒绝后续连接、错误密码和地址范围。未在实际校园网、虚拟组网或异地双机上验证，T1/ 必须已有可互通的私网。软件不部署公共转发服务器，不会自行修改防火墙。
+- 联机前请遵守所在网络的管理规定。使用 Tailscale 等工具时请确认网卡名称和分配的地址，参见 [100.x 地址范围](https://tailscale.com/docs/concepts/tailscale-ip-addresses)及[连接类型](https://tailscale.com/docs/reference/connection-types)。请勿向公开渠道提供真实邀请、地址或密码。
 
 ## 截图速度与画质
 
-使用同一个 1920 × 1080 自绘窗口，分别编译 v1.2.1 与 v1.3.0 的 FrameGrab 和 ReportPacket。每版 3 轮，每轮首张单列，后续 21 张取图及 JPEG 压缩合并统计，共 63 个样本。P95 取排序后第 60 项。测量脚本和测试图生成源码见[构建与验证](源码/构建与验证.md)。
+使用同一个 1920 × 1080 自绘窗口，分别编译 v1.2.1 与 v1.3.0 的 FrameGrab 和 ReportPacket。v1.3.1 沿用相同的取图与压缩实现。每版 3 轮，每轮首张单列，后续 21 张取图及 JPEG 压缩合并统计，共 63 个样本。P95 取排序后第 60 项。测量脚本和测试图生成源码见[构建与验证](源码/构建与验证.md)。
 
 | 同机测量 | v1.2.1 | v1.3.0 自动高清 |
 | --- | ---: | ---: |
@@ -62,7 +72,7 @@
 
 ## EXE 与复核
 
-[下载主程序](https://github.com/LONGXB0421/TACLINK/releases/download/v1.3.0/TACLINK.exe) 或[便携压缩包](https://github.com/LONGXB0421/TACLINK/releases/download/v1.3.0/TACLINK-v1.3.0-win-x64.zip)，按 [SHA-256 清单](https://github.com/LONGXB0421/TACLINK/releases/download/v1.3.0/TACLINK-v1.3.0-SHA256.txt) 核对。压缩包内只有同一个 EXE。已从干净的源码副本在线还原开发依赖，使用 Windows PowerShell 5.1 x64 构建。单独复制 EXE 到空目录启动，检测到主窗口和 WebView2 子进程，正常关闭后退出码为 0。核对了 8 个内嵌语音文件的 SHA-256。运行环境和实际操作见[使用说明](使用说明.md)。第三方模型和运行库见[语音组件许可](运行库/语音组件许可.txt)。
+[下载主程序](https://github.com/LONGXB0421/TACLINK/releases/download/v1.3.1/TACLINK.exe) 或[便携压缩包](https://github.com/LONGXB0421/TACLINK/releases/download/v1.3.1/TACLINK-v1.3.1-win-x64.zip)，按 [SHA-256 清单](https://github.com/LONGXB0421/TACLINK/releases/download/v1.3.1/TACLINK-v1.3.1-SHA256.txt) 核对。压缩包内只有同一个 EXE。已从干净的源码副本还原开发依赖，使用 Windows PowerShell 5.1 x64 构建。单独复制 EXE 到空目录启动，检测到主窗口和 WebView2 子进程，正常关闭后退出码为 0。核对了 8 个内嵌语音文件的 SHA-256。运行环境和实际操作见[使用说明](使用说明.md)。第三方模型和运行库见[语音组件许可](运行库/语音组件许可.txt)。
 
 ## 地图与使用前提
 

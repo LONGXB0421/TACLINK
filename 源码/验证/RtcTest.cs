@@ -72,14 +72,23 @@ namespace Squad{
             await Until(()=>link!=null&&link.Connected&&link.Id==1,"peer registration and local owner admission");
             Check(Peer.RemoteInvite(link.Invite)&&server!=null&&link.Invite!=server.Invite&&!link.Invite.Contains("127.0.0.1")&&!link.Invite.Contains("rtc-guest-check"),"shareable invite excludes password and local IP");
             await WaitJS("!$('netManage').hidden&&$('netCode').value.startsWith('P1/')","P1 invite displayed");
+            Check(server.BackupInvite==null,"backup listener is off by default");
+            await JS("$('netBackup').open=true");
+            await WaitJS("$('backupIp').options.length===2&&$('backupStart').disabled","backup requires an explicit network choice");
+            await JS("$('backupIp').selectedIndex=1;$('backupIp').dispatchEvent(new Event('change'));$('backupStart').click()");
+            await WaitJS("$('backupCode').value.startsWith('T1/127.')&&!$('backupLive').hidden","same room offers opt-in backup invite on a test loopback");
+            Check(link.Invite.StartsWith("P1/")&&!String.IsNullOrEmpty(server.BackupInvite),"public invite remains unchanged");
             File.WriteAllText(address,link.Invite,Encoding.ASCII);
         }else{
             await Until(()=>File.Exists(address)&&new FileInfo(address).Length==79,"local handoff of synthetic invite");
             string invitation=File.ReadAllText(address,Encoding.ASCII);
             Check(Peer.RemoteInvite(invitation),"validate P1 invite");
+            await JS("window.stagesSeen=new Set();window.chrome.webview.addEventListener('message',evt=>{if(evt.data.kind==='joinStep')window.stagesSeen.add(evt.data.stage)})");
             await JS("$('netJoin').click();$('netInvite').value='"+invitation+"';$('netInvite').dispatchEvent(new Event('input'));$('netNick').value='测试队友';$('netPassword').value='synthetic-typo';$('netGo').click()");
-            await WaitJS("!$('netGo').disabled&&$('netStatus').textContent.includes('密码不正确')","wrong password refused on Internet connection",29000);
+            await WaitJS("!$('netGo').disabled&&$('netStatus').textContent.includes('密码不正确')","wrong password refused on Internet connection",56000);
             Check(link==null&&rtc==null&&server==null&&!reporting&&!allow,"rejected guest remains outside");
+            await WaitJS("[1,2,3,4].every(v=>stagesSeen.has(v))","public connection observed all four stages");
+            await WaitJS("$('netStatus').textContent.includes('联机 4')&&$('netProgress').querySelectorAll('.done').length===3&&$('netProgress').lastElementChild.classList.contains('failed')","room password failure reported separately from transport");
             await JS("$('netPassword').value='rtc-guest-check';$('netGo').click()");
             await Until(()=>link!=null&&link.Connected&&link.Id==2,"peer and host authenticated in distinct native processes");
             await WaitJS("!$('netManage').hidden&&squadUI.room()?.members.length===2","two participants visible in guest UI");
@@ -87,11 +96,27 @@ namespace Squad{
         Check(!allow&&!reporting&&!link.Reporting&&uploader==null&&listener==null&&shots.Count==0,"joining does not arm sensors or reports");
         if(!provider)await WaitJS("$('netRoute').textContent.includes('直接连接')||$('netRoute').textContent.includes('中继连接')","WebRTC route is displayed",8500);
         await JS("$('netDone').click();$('reportTab').click();$('liveToggle').click()");
-        await WaitJS("squadUI.room()?.members.length===2&&squadUI.room().members.every(m=>m.reports)","both peers opted into reports",35000);
+        await WaitJS("squadUI.room()?.members.length===2&&squadUI.room().members.every(m=>m.reports)","both peers opted into reports",80000);
         if(provider){
-            WindowState=System.Windows.Forms.FormWindowState.Minimized;
-            await Task.Delay(750);
-            await Broadcast(90501,false);
+            await Task.Delay(500);
+            int alsoReceived=0;
+            using(var local=new Peer(server.BackupInvite,"备用队友","rtc-guest-check","",_=>{},()=>{})){
+                local.OnReport=b=>{if(b[0]==0x52&&ReportPacket.Number(b)==90501)Interlocked.Increment(ref alsoReceived);};
+                local.Start();local.SetReporting(true);
+                await WaitJS("squadUI.room()?.members.length===3&&squadUI.room().members.every(m=>m.reports)","both P1 and T1 members in one live roster");
+                await JS("$('roomBtn').click();$('netBackup').open=true");
+                await WaitJS("!$('netBackup').hidden&&$('backupCode').value.startsWith('T1/')","reopening room preserves active backup");
+                // Public help screenshot uses example captions instead of even a short-lived test invitation.
+                await JS("$('netCode').value='P1/…（异地邀请示意）';$('backupCode').value='T1/…（备用邀请示意）'");
+                await Snap("mixed-room");
+                await JS("$('backupStop').click()");
+                await WaitJS("$('backupCode').value===''&&!$('backupPick').hidden&&$('netCode').value.startsWith('P1/')","stop only the backup listener");
+                await JS("$('netDone').click()");
+                WindowState=System.Windows.Forms.FormWindowState.Minimized;
+                await Task.Delay(450);
+                await Broadcast(90501,false);
+                await Until(()=>alsoReceived==1&&local.Connected,"same photo reaches already connected backup member once");
+            }
             await Until(()=>shots.Any(s=>s.Serial==81002&&s.Slot==2&&s.Voice),"host received remote report");
             using(var b=new Bitmap(shots.First(v=>v.Serial==81002).Photo)){
                 Check(b.Width==768&&b.Height==432,"dense image adapts to 768 x 432 under the same byte budget");Color c=b.GetPixel(384,216);Check(c.R>170&&c.G>155&&c.B<80,"host decoded golden marker");
