@@ -109,9 +109,18 @@ namespace Squad {
                 switch(op){
                     case "ready":{
                         var prefs=Preferences.Load();
-                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.2",folder=directory,preferences=prefs});
+                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.3",folder=directory,preferences=prefs,nickname=Preferences.Nickname()});
                         DescribeTarget("");PreparedWords.Prepare(prefs,listener!=null);break;
                     }
+                    // A read-only request for one local chart. No file paths or room messages.
+                    case "terrain":{
+                        int id=msg.Num("id");
+                        if(Data.MapOK(id))web.PostWebMessageAsJson("{\"kind\":\"terrain\",\"id\":"+id+",\"lines\":"+Data.Resource("terrain"+id)+"}");
+                        break;
+                    }
+                    case "forgetNickname":
+                        if(!joining&&link==null)Publish(new{kind="nickname",nickname="",saved=Preferences.Remember("")});
+                        break;
                     case "guide":Publish(new{kind="guide",usage=Data.Resource("QuickGuide"),licenses=Bundle.Notices()});break;
                     case "source":HandleTarget(msg);break;
                     case "trial":ClickReports(msg,true);break;
@@ -232,6 +241,8 @@ namespace Squad {
                     Post(()=>{
                         if(g!=generation){p.Dispose();if(host!=null)host.Dispose();return;}
                         joining=false;link=p;server=host;
+                        bool nameSaved=Preferences.Remember(nickname);
+                        Publish(new{kind="nickname",nickname=nickname.Trim(),saved=nameSaved});
                         p.OnFirstForward=number=>{
                             int activeReport=reportGeneration;
                             Post(()=>{if(g==generation&&reportGeneration==activeReport&&p==link&&reporting)ConfirmSelf(number,1,true);});
@@ -260,7 +271,7 @@ namespace Squad {
             session=new UploadSession(link,directory,interval,heading,new GameKey(key),value=>Post(()=>{
                 if(g!=generation||uploader!=session)return;
                 var data=Data.Parse(Data.Json(value));
-                if(!data.Flag("running")){uploader=null;if(link!=null){mapOverlay.Remove(link.Id);link.Withdraw();}}
+                if(!data.Flag("running")){uploader=null;if(link!=null){mapOverlay.Remove(link.Id);refresh=true;link.Withdraw();}}
                 Publish(value);
             }),()=>!ending&&uploader==session&&generation==g);
             uploader=session;
@@ -270,12 +281,12 @@ namespace Squad {
         void StopUploads(bool withdraw){
             UploadSession old=uploader;uploader=null;
             if(old!=null)old.Cancel();
-            if(link!=null)mapOverlay.Remove(link.Id);
+            if(link!=null){mapOverlay.Remove(link.Id);refresh=true;}
             if(withdraw&&link!=null&&link.Connected)link.Withdraw();
             Publish(new{kind="timer",running=false,info="自动上传已关闭"});
         }
         void Disconnect(){
-            generation++;joining=false;StopUploads(false);SetReports(false);if(listener!=null)StopListening();mapOverlay.RoomChanged();
+            generation++;joining=false;StopUploads(false);SetReports(false);if(listener!=null)StopListening();mapOverlay.RoomChanged();ResetTeamWindow();
             var internet=rtc;rtc=null;if(internet!=null)internet.Dispose();
             var p=link;link=null;if(p!=null)p.Dispose();
             var h=server;server=null;if(h!=null)h.Dispose();PollMode();

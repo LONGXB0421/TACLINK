@@ -41,7 +41,7 @@
 .tm-member{display:grid;grid-template-columns:minmax(94px,1fr) 1.5fr minmax(90px,1fr) minmax(72px,.8fr);align-items:center;gap:10px;padding:12px 0;font-size:13px}
 .tm-member+.tm-member{border-top:1px solid #303936}
 .tm-member b{font-size:14px;display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
-.tm-member i{display:inline-block;background:var(--member);border-radius:50%;width:9px;height:9px;flex:none}
+.tm-member i{display:grid;place-items:center;background:var(--member);border-radius:50%;width:19px;height:19px;flex:none;font:700 12px 'Microsoft YaHei UI',sans-serif;color:#081617}
 .tm-member span{color:#c1d1c8;font-variant-numeric:tabular-nums}
 .tm-member span:last-child{text-align:right;color:#a8bab2}
 .tm-member.stale span,.tm-member.stale b{color:#baaa8a}
@@ -66,7 +66,7 @@
 .tm-settings details small{display:block}
 #tmQuick{position:fixed;top:4%;left:3%;width:clamp(250px,28vw,500px);z-index:20;pointer-events:none;background:#111918e8;overflow:hidden}
 #tmSmall{display:block;width:100%;height:clamp(180px,18vw,340px)}
-#tmQuickText{padding:6px 10px 8px;font-size:12px;color:#d3e8dc;white-space:pre-wrap}
+#tmQuickText{padding:4px 9px;font-size:12px;color:#dceae3;white-space:pre}
 #netForm,#netManage{display:grid;gap:13px}
 #netMembers{padding:0;margin:0;list-style:none}
 #netMembers li{padding:9px 0;gap:12px;display:flex;align-items:center;border-bottom:1px solid var(--line)}
@@ -116,3 +116,55 @@
 #netProgress .failed{color:var(--warn);border-color:var(--warn)}
 #netStatus{margin:7px 0 0;line-height:1.65}
 #netRoom .dialogMain{overflow-y:auto}
+.tm-hud-tools{display:flex;align-items:center;gap:10px;margin-left:auto;position:relative}
+.tm-hotkey{display:flex;align-items:center;background:#18201e;border:1px solid #43544e;border-radius:7px}
+.tm-hotkey select,#tmBind,#tmArrange{height:35px;padding:6px 12px;font-size:13px;white-space:nowrap}
+#tmBind{background:none;border:none;gap:10px}
+#tmBind:hover,#tmBind[aria-pressed=true]{background:#30433c}
+#tmBind kbd{color:#ffe29a;background:#3c3523;border-color:#8f7642}
+#tmBind[aria-pressed=true] kbd{color:#19221e;background:#ffda70}
+.tm-hotkey select{border:none;background:#19211f;border-left:1px solid #374640;border-radius:0 7px 7px 0}
+#tmArrange{gap:6px;border-color:#475b53;color:#c4d9cf}
+#tmBindNote{position:absolute;z-index:10;right:0;top:calc(100% + 7px);border:1px solid #475b53;background:#1c2d28;color:#beeedb;padding:7px 12px;font-size:12px;box-shadow:0 3px 14px #0007;border-radius:6px}
+#tmBindNote.error{border-color:#824f33;color:#ffc09d}
+#tmQuick{inset:auto;max-width:calc(100vw - 12px);max-height:calc(100vh - 12px);background:#0e1715}
+#tmSmall{height:auto;aspect-ratio:16 / 9}
+#tmQuickText{font-variant-numeric:tabular-nums;line-height:1.92}
+#tmQuickText div{display:grid;grid-template-columns:31% 1fr 4.5em;gap:4px}
+#tmQuickText div>*{overflow:hidden;text-overflow:ellipsis}
+#tmQuickText span:last-child{color:#bad3c9;text-align:right}
+@media(max-width:970px){.tm-top{flex-wrap:wrap;gap:10px}.tm-hud-tools{order:3;width:100%;margin-left:0}.tm-top p{max-width:calc(100vw - 140px)}}
+@media(max-width:480px){.tm-hud-tools{gap:6px}.tm-hotkey select,#tmBind,#tmArrange{font-size:12px;padding:5px 7px}#tmArrange svg{display:none}}
+.tm-mode-tools{gap:12px;flex-wrap:wrap}
+#tmAtlas{font-size:13px;padding:6px 10px;gap:6px;border-color:#475b53;color:#d1e5da}
+#atlasDialog{width:min(1440px,calc(100vw - 56px));max-height:96vh}
+.atlas-controls,.atlas-foot,#atlasLegend{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.atlas-controls,.atlas-foot{padding:11px 18px;justify-content:space-between;border-top:1px solid var(--line)}
+.atlas-controls .row{gap:6px}
+.atlas-controls button{height:32px;font-size:20px;line-height:1;padding:5px 11px;min-width:34px}
+#atlasSpot{width:140px;margin-left:8px;border-color:#46675c;font-size:14px;height:32px;padding:4px 9px}
+#atlasMap{width:155px;font-size:14px;height:32px;padding:4px 10px}
+#atlasHome{font-size:13px;min-width:68px;color:#aadfc8;font-variant-numeric:tabular-nums}
+#atlasLabels{font-size:13px;padding:4px 9px;margin-right:8px;gap:4px;border-color:#46564e}
+#atlasLabels[aria-pressed=true]{color:#a4e5c9;border-color:#578673;background:#213b31}
+#atlasCanvas{display:block;width:100%;height:min(calc(100vh - 215px),calc(96vh - 174px),930px);min-height:195px;outline:none;touch-action:none}
+#atlasCanvas.magnified{cursor:grab}
+#atlasCanvas.overSpot{cursor:pointer}
+#atlasCanvas.magnified:active{cursor:grabbing}
+#atlasLegend{color:#c8d4ce;font-size:12px}
+#atlasLegend span{display:flex;gap:6px;align-items:center}
+#atlasLegend span:before{content:'';width:14px;height:9px;background:#a79b80;border:1px solid #cfbf99;border-radius:2px}
+#atlasLegend [data-layer=structure]:before{background:#5b9c86;border-color:#aff2d2}
+#atlasLegend [data-layer=water]:before{background:#20577d;border-color:#61aad4}
+#atlasLegend [data-layer=track]:before{height:3px;background:transparent;border:solid #c0cdd2;border-width:1px 0;border-radius:0}
+#atlasLegend [data-layer=stair]:before{background:#e9ac5c;border-color:#ffd493}
+#atlasLegend [data-layer=fringe]:before{background:#754248;border-color:#b76766}
+@media(max-width:935px){.atlas-controls small{display:none}}
+@media(max-width:650px){#atlasSpot{width:113px;margin-left:0}.atlas-controls>.row{flex-wrap:wrap}}
+@media(max-width:965px){.atlas-controls small{display:none}}
+@media(max-width:820px){#atlasCanvas{height:55vh}.atlas-foot{gap:8px}}
+@media(max-width:575px){.tm-board>.titlebar{flex-wrap:wrap;gap:9px}.tm-mode-tools{width:100%;justify-content:space-between}.atlas-controls{padding:8px;gap:6px}#atlasMap{width:102px}.atlas-controls button{padding:4px 6px;min-width:24px}#atlasLegend{gap:7px}#atlasCanvas{height:48vh}}
+.nick-line{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.nick-line span,.nick-line #netForget{font:inherit;font-size:12px;color:var(--muted,#9eaead);line-height:17px}
+.nick-line #netForget{background:none;border:none;border-radius:3px;padding:0;min-height:0;height:auto;color:#9cdbc1}
+.nick-line #netForget:hover{text-decoration:underline}

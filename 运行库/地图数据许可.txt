@@ -1,3 +1,27 @@
+TACLINK 地图资料来源 · LONGXB · 2026-12-31
+
+EFTarkov 普通地图
+以下公开页面用于核对方向、比例、地名以及道路、建筑和水域的空间关系。TACLINK 按网格分类测量范围并简化为首层轮廓，使用本地绘图程序、配色和标签。未打包网站原图、页面和交互脚本。原图、游戏名称及第三方素材归相应权利人所有。
+
+海关  https://www.eftarkov.com/map/56f40101d2720b2a4d8b45d6
+立交桥  https://www.eftarkov.com/map/5714dbc024597771384a510d
+森林  https://www.eftarkov.com/map/5704e3c2d2720bac5b8b4567
+海岸线  https://www.eftarkov.com/map/5704e554d2720bac5b8b456e
+储备站  https://www.eftarkov.com/map/5704e5fad2720bc05b8b4567
+塔科夫街区  https://www.eftarkov.com/map/5714dc692459777137212e12
+灯塔  https://www.eftarkov.com/map/5704e4dad2720bb55b8b4567
+工厂  https://www.eftarkov.com/map/55f2d3fd4bdc2d5f408b4567
+中心区  https://www.eftarkov.com/map/653e6760052c01c1c805532f
+实验室  https://www.eftarkov.com/map/5b0fc42d86f7744a585f9105
+码头  https://www.eftarkov.com/map/65cc8f81a9aac3e77d0cfd3e
+迷宫  https://www.eftarkov.com/map/6733700029c367a3d40b02af
+破冰船  https://www.eftarkov.com/map/69af492a4819ea4ba10a69c5
+
+tarkov.dev
+地图边界参考 https://github.com/the-hideout/tarkov-dev/blob/c8d6b092b3d5ce984eada66be4f48d8e52358668/src/data/maps.json
+门锁等位置参考 https://json.tarkov.dev/endpoints
+数据处理和限制见源码中的《地图校准.md》。以下许可对应所引用的 tarkov.dev 项目元数据，不涵盖 EFTarkov 参考图。
+
 MIT License
 
 Copyright (c) 2019 Oskar Risberg

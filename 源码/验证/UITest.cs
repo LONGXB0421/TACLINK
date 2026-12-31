@@ -687,6 +687,144 @@ namespace Squad {
             }
         }finally{MicHardware.Fixtures=null;MicHardware.TestInput=null;FocusForTest(IntPtr.Zero);}
     }
+    async Task CheckTeamSetup(){
+        await JS("$('teamTab').click()");
+        await TestCondition("$('tmBindKey').textContent==='F6'&&$('tmGesture').value==='toggle'&&!$('tmAtlas').hidden","F6 tap and offline atlas available without joining");
+        await JS("$('tmAtlas').click()");
+        await TestCondition("$('atlasDialog').open&&$('atlasCanvas').clientWidth>700&&$('atlasMap').options.length===13&&$('atlasCount').textContent==='1 / 13'","offline atlas loads with 13 maps");
+        await TestCondition("$('atlasCanvas').dataset.terrain==='1'&&TacticalMap.oriented(squadMaps[0]).layers.has('structure')","local terrain loaded with no room");
+        await Snap("taclink-atlas");
+        await JS("$('atlasSpot').value='1';$('atlasSpot').dispatchEvent(new Event('change'))");
+        await TestCondition("$('atlasSpot').selectedOptions[0].text==='三层宿舍'&&parseInt($('atlasHome').textContent)>300&&TacticalMap.oriented(squadMaps[0]).pts.find(p=>p[0]==='二层宿舍')[1]<TacticalMap.oriented(squadMaps[0]).pts[1][1]","direct jump to dorms uses reference orientation");
+        await Snap("taclink-dorms");
+        await JS("window.zoomAtDorm=$('atlasHome').textContent;$('atlasLabels').click()");
+        await TestCondition("$('atlasLabels').getAttribute('aria-pressed')==='false'&&$('atlasCanvas').dataset.markCount==='0'&&$('atlasHome').textContent===zoomAtDorm&&$('atlasCanvas').dataset.terrain==='1'","hide names without moving the camera or hiding terrain");
+        await JS("$('atlasLabels').click()");
+        await TestCondition("$('atlasLabels').getAttribute('aria-pressed')==='true'&&Number($('atlasCanvas').dataset.markCount)>=2","restoring labels keeps both dorms");
+
+        await JS("$('atlasHome').click()");
+        await TestCondition("$('atlasSpot').value===''&&$('atlasHome').textContent==='100%'","reset clears landmark focus");
+        // Exercise chart hit testing on the local canvas. No OS input or pointer capture.
+        await JS(@"(()=>{
+            const canvas=$('atlasCanvas'),rect=canvas.getBoundingClientRect();
+            const size=TacticalMap.screenSize(canvas),m=TacticalMap.oriented(squadMaps[0]);
+            const [l,r,b,t]=m.bounds,[,x,z]=m.pts[1];
+            const s=Math.min((size.width-100)/(r-l),(size.height-62)/(t-b));
+            const event={button:0,pointerId:777,clientX:rect.left+size.width/2+(x-(l+r)/2)*s,clientY:rect.top+size.height/2-6-(z-(b+t)/2)*s};
+            canvas.setPointerCapture=()=>{};
+            try{canvas.onpointerdown(event);canvas.onpointerup(event)}
+            finally{delete canvas.setPointerCapture}
+        })()");
+        await TestCondition("$('atlasSpot').value==='1'&&parseInt($('atlasHome').textContent)>300","direct click targets the dorm anchor");
+        await JS("$('atlasCanvas').ondblclick()");
+        await TestCondition("$('atlasSpot').value===''&&$('atlasHome').textContent==='100%'","double click restores full area");
+        await TestCondition("(()=>{const c=$('atlasCanvas'),b=c.getBoundingClientRect(),p=x=>Math.round(x*Math.min(2,devicePixelRatio));return c.width===p(b.right)-p(b.left)&&c.height===p(b.bottom)-p(b.top)})()","canvas matches snapped device pixels");
+        for(int i=1;i<=13;i++){
+            await JS("$('atlasMap').value='"+i+"';$('atlasMap').dispatchEvent(new Event('change'))");
+            await TestCondition("$('atlasCanvas').dataset.terrain==='"+i+"'&&TacticalMap.oriented(squadMaps["+(i-1)+"]).layers.has('ground')","loaded correct ground layer "+i);
+            await TestCondition("+$('atlasCanvas').dataset.markCount>0&&+$('atlasCanvas').dataset.markCount<=squadMaps["+(i-1)+"].overview","overview label density "+i);
+            if(i==9)await Snap("taclink-center");
+            string b64=(await web.ExecuteScriptAsync("$('atlasCanvas').toDataURL('image/png').split(',')[1]")).Trim('"');
+            var png=Convert.FromBase64String(b64);
+            File.WriteAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"map-"+i+".png"),png);
+            Check(png.Length>12000,"map rendered in canvas "+i);
+            await JS(@"(()=>{
+                const picker=$('atlasSpot'),chart=$('atlasCanvas');
+                window.spotErrors=[];
+                for(let k=0;k<picker.options.length-1;k++){
+                    picker.value=String(k);picker.dispatchEvent(new Event('change'));
+                    if(chart.dataset.focus!==String(k))spotErrors.push(picker.options[k+1].text);
+                }
+                $('atlasHome').click()
+            })()");
+            await TestCondition("spotErrors.length===0&&$('atlasHome').textContent==='100%'","every focused landmark remains visible on map "+i);
+        }
+        await JS("$('atlasNext').click();$('atlasMore').click()");
+        await TestCondition("$('atlasMap').value==='1'&&$('atlasHome').textContent==='140%'","page wraps and zooms on atlas");
+        await JS("$('atlasHome').click();$('atlasPrev').click();$('atlasClose').click()");
+        await TestCondition("$('atlasMap').value==='13'&&$('atlasHome').textContent==='100%'&&$('netMap').value==='1'&&!squadUI.teamOpen()","atlas independent from room and capture");
+        await JS("$('tmExample').click();window.fakeKey=(k='F6',type='keydown',repeat=false)=>document.body.dispatchEvent(new KeyboardEvent(type,{key:k,code:k,bubbles:true,repeat}));window.fakeTap=(k='F6')=>{fakeKey(k);fakeKey(k,'keyup')};fakeKey();fakeKey('F6','keydown',true);fakeKey('F6','keyup')");
+        await TestCondition("!$('tmQuick').hidden&&$('tmSmall').width>100&&!$('tmCanvas').hidden","one tap opens preview, ignores repeat and stays through release");
+        await Snap("taclink-team");
+        await JS("fakeTap()");
+        await TestCondition("$('tmQuick').hidden","second tap hides preview");
+        await Snap("taclink-team-view");
+        await JS("$('tmGesture').value='hold';$('tmGesture').dispatchEvent(new Event('change'));fakeKey()");
+        await TestCondition("!$('tmQuick').hidden","hold preview opens");
+        await JS("fakeKey('F6','keyup');$('tmBind').click();fakeTap('F8')");
+        await TestCondition("$('tmQuick').hidden&&bindings.mates==='F6'&&bindName==='mates'&&!$('tmBindNote').hidden","release hides and reserved key is rejected");
+        await JS("fakeTap('F1');$('tmFull').click();$('tmArrange').click()");
+        await TestCondition("$('tmBindKey').textContent==='F1'&&$('placeDialog').open&&$('placeDialog').clientWidth>500&&!$('placeTeamStyle').hidden&&$('placeZoom').hidden","team placement works directly from team pane");
+        await JS("$('placeTeamSize').value='30';$('placeTeamSize').dispatchEvent(new Event('input'));$('placeTeamOpacity').value='66';$('placeTeamOpacity').dispatchEvent(new Event('input'));$('placeCancel').click()");
+        await TestCondition("placement.offset().teamSize===24&&placement.offset().teamOpacity===85","cancelling does not apply a draft");
+        await JS("$('tmArrange').click();$('placeTeamSize').value='30';$('placeTeamSize').dispatchEvent(new Event('input'));$('placeTeamOpacity').value='66';$('placeTeamOpacity').dispatchEvent(new Event('input'));$('offsetX').value='56.25';$('offsetX').dispatchEvent(new Event('input'));$('offsetY').value='22';$('offsetY').dispatchEvent(new Event('input'))");
+        await Snap("taclink-team-place");
+        await JS("$('placeSave').click()");
+        await TestCondition("!$('placeDialog').open&&!$('savedInfo').hidden&&$('savedInfo').textContent.includes('已保存')","team placement saved from the dialog");
+        var pref=Data.Parse(Data.Json(Preferences.Load()));
+        Check(pref.Num("teamSize")==30&&pref.Num("teamOpacity")==66&&pref.Num("teamX")==5625&&pref.Num("teamY")==2200&&pref.Str("teamCorner")=="free"&&pref.Flag("teamHold")&&!pref.Flag("teamNear")&&pref.Num("size")!=30,"team options persist separately from report placement");
+        await JS("$('savedInfo').hidden=true;$('tmEndDemo').click();$('tmGesture').value='toggle';$('tmGesture').dispatchEvent(new Event('change'));$('tmBind').click();fakeTap('F6');$('tmNear').click();$('tmArrange').click();$('placeTeamSize').value='24';$('placeTeamOpacity').value='85';$('placeAuto').click();$('placeSave').click();$('reportTab').click()");
+        await TestCondition("!$('savedInfo').hidden&&$('tmBindKey').textContent==='F6'&&placement.offset().teamCorner==='auto'&&squadUI.nearMode()","defaults restored after team preview");
+        Check(uploader==null&&link==null&&!allow&&!reporting&&listener==null,"atlas and position demo are offline");
+        await JS("$('savedInfo').hidden=true;delete window.fakeKey;delete window.fakeTap");
+    }
+    void CheckTeamHotkey(bool withReport){
+        using(var w=new Fixture("TACLINK local position fixture",false)){
+            try{
+                FocusForTest(w.Handle);
+                Check(!teamShown&&(nearby==null||!nearby.Visible),"position window starts hidden");
+                if(withReport)ControlBoard("latest");
+                int key=style.Codes["mates"];
+                ForegroundGame.TestButtons.Add(0x11);TapTestKey("mates");ForegroundGame.TestButtons.Clear();
+                Check(!teamShown,"modifier plus F6 ignored");
+                ForegroundGame.TestButtons.Add(key);CheckGame();CheckGame();
+                Check(teamShown&&nearby!=null&&nearby.Visible,"F6 opens position window once");
+                ForegroundGame.TestButtons.Clear();CheckGame();
+                Check(nearby.Visible&&teamShown&&uploader==null&&captureBusy==0,"toggle remains visible without upload or capture");
+                if(withReport){
+                    Check(display!=null&&display.Visible&&!display.Bounds.IntersectsWith(nearby.Bounds),"image and map do not overlap");
+                    TapTestKey("hide");
+                    Check(!display.Visible&&nearby.Visible,"hiding report leaves team visible");
+                    TapTestKey("latest");
+                }else Check(nearby.Height<65,"compact waiting line before receiving a coordinate");
+                FocusForTest(IntPtr.Zero);Check(!nearby.Visible,"team hidden outside target");
+                FocusForTest(w.Handle);Check(nearby.Visible,"toggle resumes when target returns");
+                TapTestKey("mates");Check(!nearby.Visible&&!teamShown,"F6 hides position independently");
+                style.TeamHold=true;
+                ForegroundGame.TestButtons.Add(key);CheckGame();
+                Check(teamShown&&nearby.Visible,"native hold mode opens");
+                ForegroundGame.TestButtons.Remove(key);CheckGame();
+                Check(!teamShown&&!nearby.Visible,"native hold mode releases");
+                style.TeamHold=false;
+            }finally{style.TeamHold=false;FocusForTest(IntPtr.Zero);}
+        }
+    }
+    async Task CheckRoomName(){
+        Check(Preferences.Nickname()=="侦察员","successful host remembers local name");
+        await JS("$('netClose').click();$('netNick').value=''");
+        Publish(new{kind="bootstrap",addresses=Net.Addresses(),folder="",preferences=Preferences.Load(),nickname=Preferences.Nickname()});
+        await JS("$('roomBtn').click();$('netJoin').click()");
+        await TestCondition("$('netNick').value==='侦察员'&&!$('netForget').hidden","saved default nickname preserved on join after restart");
+        using(var host=new RoomHost("127.0.0.1","置顶",1,"check-name"))
+        using(var owner=new Peer(host.Invite,"独立房主","check-name",host.HostToken,v=>{},()=>{})){
+            owner.Start();
+            await JS("$('netInvite').value='"+host.Invite+"';$('netNick').value='临时名字';$('netPassword').value='wrong';$('netGo').click()");
+            await TestCondition("!$('netGo').disabled&&$('netManage').hidden&&$('netStatus').classList.contains('error')","wrong password does not admit peer");
+            Check(Preferences.Nickname()=="侦察员","failed guest join does not overwrite nickname");
+            await JS("$('netNick').value='  蓝狐07 ';$('netPassword').value='check-name';$('netGo').click()");
+            await TestCondition("!$('netManage').hidden&&squadUI.room().slot===2","guest successfully joins");
+            Check(File.ReadAllText(Preferences.NicknameFile)=="蓝狐07","separate name file contains only trimmed local nickname");
+            await JS("$('netLeave').click()");
+            await TestCondition("$('netManage').hidden","test guest has left");
+        }
+        await JS("$('netCreate').click()");
+        await TestCondition("$('netNick').value==='蓝狐07'&&!$('netForget').hidden","returning to creation keeps guest name");
+        await Snap("nickname-remembered");
+        await JS("$('netForget').click()");
+        await TestCondition("$('netForget').hidden&&$('netNick').value===''","forget nickname clears input");
+        Check(!File.Exists(Preferences.NicknameFile)&&Preferences.Nickname()==""&&Preferences.Load()!=null,"forgetting name keeps all other settings");
+        await JS("$('netNick').value='侦察员';$('netInvite').value='';$('netClose').click()");
+    }
     async partial void OnReadyForTests(){
         try{
             File.WriteAllText(log,"Native verification"+Environment.NewLine,Encoding.UTF8);
@@ -695,9 +833,10 @@ namespace Squad {
             await TestCondition("!$('emptyReport').hidden&&feed.length===0","startup shows no synthetic screenshots");
             Check(Text=="战术数据链 TACLINK","TACLINK desktop title");
             var info=FileVersionInfo.GetVersionInfo(Application.ExecutablePath);
-            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.2.0","EXE metadata credits LONGXB");
+            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.3.0","EXE metadata credits LONGXB");
             await TestCondition("$('productName').textContent.includes('TACLINK')&&$('productName').textContent.includes('战术数据链')&&document.title==='战术数据链 TACLINK'&&document.querySelector('meta[name=author]').content==='LONGXB'","visible product branding and author");
             await Snap("main-native");
+            await CheckTeamSetup();
             await JS("$('showGuide').click()");
             await TestCondition("$('guide').open&&$('guideText').textContent.includes('创建异地房间')&&$('guideText').textContent.includes('拖动定位')","embedded instructions are current");
             await TestCondition("$('guideHeading').textContent.includes('LONGXB')&&$('guideText').textContent.includes('TACLINK.exe')","guide displays publisher and filename");
@@ -710,6 +849,7 @@ namespace Squad {
             await JS("$('netJoin').click();$('netInvite').value='P1/missing';$('netGo').click()");
             await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('不完整')","short internet invite rejected locally");
             Check(server==null&&link==null&&rtc==null&&!joining,"failed invite releases offline state");
+            Check(Preferences.Nickname()=="","failure does not persist username");
             await CheckRestrictedNetwork();
             await JS("$('netCreate').click();$('netNick').value='侦察员';$('netClose').click();window.scrollTo(0,0)");
             await JS("$('tmGap').value='17';$('size').value='32';$('saveSetup').click()");
@@ -742,6 +882,7 @@ namespace Squad {
             await JS("$('netDone').click();$('teamTab').click();$('tmEnable').click()");
             await TestCondition("$('tmEnable').getAttribute('aria-checked')==='true'&&$('tmStart').disabled","position can be receive-only");
             Check(link.Enabled&&allow&&uploader==null&&directory=="","receive-only idle");
+            CheckTeamHotkey(false);
             await JS("$('tmFill').click();$('tmParse').click()");
             await TestCondition("$('tmParsing').textContent.includes('15.3')","native parser");
             await JS("squadUI.send('start',{key:10,interval:2,heading:false,confirmed:false})");
@@ -792,6 +933,7 @@ namespace Squad {
               Check(sent,"position sent to report room");
               await TestCondition("!$('tmCanvas').hidden&&$('tmCount').textContent.includes('1 / 2')&&$('tmRoster').textContent.includes('秒前')","only coords drawn in same app");
               Check(mapOverlay.Count==1&&shots.Count==1&&uploader==null&&reporting,"separate state for image and point");
+            CheckTeamHotkey(true);
               await Snap("team-native");
               await JS("$('saveSetup').click()");
               await Task.Delay(200);
@@ -846,6 +988,7 @@ namespace Squad {
             await JS("$('roomBtn').click();$('netLeave').click()");
             await TestCondition("$('netManage').hidden&&$('roomTitle').textContent==='未加入房间'","owner shutdown");
             Check(server==null&&link==null&&uploader==null,"clean shutdown");
+            await CheckRoomName();
             await VerifyTrialToRoom();
             await VerifyVoiceAndAim();
             Log("ALL PASS");

@@ -27,7 +27,7 @@ let moves=[{time:-2000,pos}],uid=0,feed=[],chosen=null,hidden=false,unseen=0,zoo
 let autoId,flashId,voiceAt=-1e5,peerN=0,bindName='',paused=false;
 let room={title:'演练房',code:'396217',people:['我','阿澈','大熊'],password:'',locked:false};
 const defaults={fire:'F8',undo:'F9',older:'ArrowLeft',newer:'ArrowRight',latest:'ArrowUp',hide:'ArrowDown',panel:'F2',peek:'F4',mates:'F6',incoming:'F3',speak:'F7'};
-const keyNames={fire:'截图报点',undo:'撤回',older:'上一张',newer:'下一张',latest:'最新一张',hide:'显示 / 隐藏',panel:'切换设置',peek:'按住放大',mates:'按住看队友',incoming:'模拟收图',speak:'试口令'};
+const keyNames={fire:'截图报点',undo:'撤回',older:'上一张',newer:'下一张',latest:'最新一张',hide:'报点显隐',panel:'切换设置',peek:'按住放大',mates:'位置浮窗',incoming:'模拟收图',speak:'试口令'};
 const playing=()=>document.body.classList.contains('playing');
 let peeking=false,wasHidden=false,heldKey=null,pressId=0,longTap=false;
 function switchPanel(play){
@@ -231,10 +231,12 @@ window.addEventListener('pointerup',e=>{
 $('newTip').addEventListener('click',()=>run('latest'));
 for(const name of ['fire','undo','older','newer','latest','hide','incoming'])$(name).addEventListener('click',()=>run(name));
 function keyInfo(message='',bad=false){
+ window.teamKeyInfo?.(message,bad);
  txt('keyInfo',message||(window.squadUI?.native?'点击功能后按新键，Esc 取消。点保存设置可保留。':'点击功能后按新键，Esc 取消。本页有效。'));$('keyInfo').classList.toggle('error',bad);
 }
 function drawKeys(){
  if($('matesKey'))txt('matesKey',nice(bindings.mates));
+ window.teamKeyLabel?.();
  if(window.updateLiveOptions)window.updateLiveOptions();
  $('keys').replaceChildren();
  Object.keys(bindings).forEach(name=>{
@@ -259,7 +261,7 @@ function bindOrRun(key,ev){
   if(window.squadUI?.native&&!/^(F([1-9]|1[0-2])|[A-Z0-9 ]|Arrow(Up|Right|Down|Left)|Mouse[45]|Backspace|Insert|Delete|Home|End|PageUp|PageDown)$/.test(key)){
    keyInfo('请选择 F 键、字母、数字、方向键或鼠标侧键。',true);return
   }
-  if(window.squadUI?.native&&key==='F'+$('tmKey').value&&$('tmBound').checked){keyInfo('该键已分配给定位截图。',true);return}
+  if(window.squadUI?.native&&key==='F'+$('tmKey').value){keyInfo('该键已分配给定位截图。',true);return}
   const other=Object.keys(bindings).find(k=>k!==bindName&&bindings[k]===key);
   if(other){keyInfo('已用于「'+keyNames[other]+'」，请换一个键。',true);return}
   bindings[bindName]=key;bindName='';drawKeys();keyInfo(window.squadUI?.native?'按键已更新，点保存设置可保留。':'按键已更新。本页有效。');display();return;
@@ -273,7 +275,7 @@ function bindOrRun(key,ev){
  if(action){ev.preventDefault();if(action==='peek')heldKey=ev.code||ev.key;run(action)}
 }
 document.addEventListener('keydown',e=>{
- if(document.querySelector('dialog[open]')||e.isComposing)return;
+ if(document.querySelector('dialog[open]')||e.isComposing||bindName&&e.repeat)return;
  if(!bindName){
    if(e.ctrlKey||e.altKey||e.metaKey)return;
    if(e.repeat){if(Object.values(bindings).includes(e.key))e.preventDefault();return}
@@ -287,7 +289,7 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('pointerdown',e=>{
  if(document.querySelector('dialog[open]'))return;
  if(e.button===3||e.button===4){bindOrRun('Mouse'+(e.button+1),e);return}
- if(bindName&&!e.target.closest('#keys')){bindName='';drawKeys();keyInfo()}
+ if(bindName&&!e.target.closest('#keys,#tmBind')){bindName='';drawKeys();keyInfo()}
 });
 function appearance(){
  for(const id of ['opacity','size','frame','rewind'])txt(id+'Val',$(id).value+(id==='rewind'?' ms':'%'));

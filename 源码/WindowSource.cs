@@ -139,6 +139,9 @@ namespace Squad {
             };
         }
         IntPtr TargetInFront(){
+#if APP_TESTS
+            if(!generalMode&&WindowChoice.OwnFixtures.Contains(ForegroundGame.Active()))return ForegroundGame.Active();
+#endif
             if(!generalMode)return ForegroundGame.Window();
             var t=target;
             return t!=null&&t.InFront()?t.Choice.Hwnd:IntPtr.Zero;
@@ -159,7 +162,8 @@ namespace Squad {
         void PositionPermission(bool value){
             if(value&&generalMode)throw new InvalidOperationException("通用窗口不启用塔科夫定位");
             allow=value;
-            if(!allow){StopUploads(false);mapOverlay.Reset();buttons.Remove("mates");}
+            if(!allow){StopUploads(false);mapOverlay.Reset();ResetTeamWindow();}
+            else if(style.MiniMap)mapOverlay.WarmChart();
             PollMode();
             if(link!=null)link.SetEnabled(allow);
             Publish(new{kind="enabled",value=allow});

@@ -20,9 +20,9 @@ namespace Squad {
         SpeechTrigger listener;
         volatile bool reporting;
         volatile int reportGeneration;
-        bool pinned,unseen,boardHidden=true,holding,matesKey,refresh,panelDirty;
+        bool pinned,unseen,boardHidden=true,holding,teamShown,refresh,panelDirty;
         int selection,serial=Net.Random(2)[0]*10000,captureBusy,positionKey;
-        long visibleUntil,lastTrigger=-1200,lastRedraw,checkedAt=-1000,displayedStamp=-1;
+        long visibleUntil,lastTrigger=-1200,nextTeamPaint,nextTeamExpiry,checkedAt=-1000,displayedStamp=-1;
         long previewUntil,checkReceiptsAt;
         IntPtr checkedWindow,activeWindow;
         void InitializeLive(){
@@ -51,27 +51,41 @@ namespace Squad {
         void PollMode(){
             bool active=!ending&&(localTrial||link!=null&&link.Connected&&(reporting||allow));
             watchKeys.Enabled=active;
-            if(!active)HideAll();
-            else if(!allow&&nearby!=null)nearby.Hide();
+            if(!active){HideAll();checkedAt=-1000;}
+            if(!allow||!active||generalMode)ResetTeamWindow();
+        }
+        void ResetTeamWindow(){
+            teamShown=false;nextTeamPaint=0;
+            if(nearby!=null&&nearby.Visible)nearby.Hide();
+            // Wait for release if the binding was held through a round/mode change.
+            if(activeWindow!=IntPtr.Zero&&ForegroundGame.Down(style.Codes["mates"]))buttons.Add("mates");
+            else buttons.Remove("mates");
         }
         void HideAll(IntPtr entering=default(IntPtr)){
             if(display!=null&&display.Visible)display.Hide();
             if(nearby!=null&&nearby.Visible)nearby.Hide();
             if(utteranceTarget!=IntPtr.Zero){utteranceTarget=IntPtr.Zero;EndLead();}
-            activeWindow=IntPtr.Zero;buttons.Clear();holding=matesKey=false;
+            activeWindow=IntPtr.Zero;buttons.Clear();holding=false;
+            if(style.TeamHold)teamShown=false;
             // Raw Input can beat the 15 ms foreground poll on a rapid return to the target.
             if(entering==IntPtr.Zero||entering!=aimWindow)ResetAim(IntPtr.Zero);
         }
         bool ForwardRoom(object value){
             try{
+                int revision=mapOverlay.Revision;
                 if(!mapOverlay.Update(value,liveTime.ElapsedMilliseconds,allow))return false;
+                if(revision!=mapOverlay.Revision)ResetTeamWindow();
+                if(allow&&style.MiniMap)mapOverlay.WarmChart();
                 refresh=true;return true;
             }catch{return false;}
         }
         void ReadOptions(Dictionary<string,object> msg){
             var settings=OverlaySettings.Read(msg);
             if(uploader!=null&&settings.Codes.Values.Contains(positionKey+111))throw new InvalidOperationException("对局按键与定位专用键冲突，请更换按键");
-            style=settings;ConfigureMouse();refresh=true;
+            bool rebind=style.TeamHold!=settings.TeamHold||style.Codes["mates"]!=settings.Codes["mates"];
+            style=settings;if(rebind)ResetTeamWindow();
+            if(allow&&style.MiniMap)mapOverlay.WarmChart();
+            ConfigureMouse();refresh=true;
         }
         void SetReports(bool turnOn){
             if(turnOn&&!localTrial&&(link==null||!link.Connected))throw new InvalidOperationException("请先加入或建立房间");
@@ -321,6 +335,10 @@ namespace Squad {
         void CheckGame(){
             long now=liveTime.ElapsedMilliseconds;
             AdvanceReports(now);
+            if(mapOverlay.Count>0&&now>=nextTeamExpiry){
+                int before=mapOverlay.Count;mapOverlay.Expire(now);nextTeamExpiry=now+1000;
+                if(before!=mapOverlay.Count)refresh=true;
+            }
             var h=ForegroundGame.Active();
             if(h!=checkedWindow||now-checkedAt>500){
                 checkedWindow=h;checkedAt=now;
@@ -340,43 +358,50 @@ namespace Squad {
             foreach(var k in style.Codes){
                 if(k.Key=="mates"&&!allow||k.Key!="mates"&&k.Key!="panel"&&!reporting)continue;
                 bool down=ForegroundGame.Down(k.Value);
-                if(!down){buttons.Remove(k.Key);continue;}
+                if(!down){
+                    buttons.Remove(k.Key);
+                    if(k.Key=="mates"&&style.TeamHold)teamShown=false;
+                    continue;
+                }
                 if(!buttons.Add(k.Key)||mod)continue;
                 if(k.Key=="panel"){
                     HideAll();if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
                     Show();Activate();Publish(new{kind="showPanel"});return;
                 }
-                if(k.Key!="peek"&&k.Key!="mates")ControlBoard(k.Key);
+                if(k.Key=="mates"){
+                    teamShown=style.TeamHold||!teamShown;
+                    nextTeamPaint=0;
+                    continue;
+                }
+                if(k.Key!="peek")ControlBoard(k.Key);
             }
             bool peek=reporting&&buttons.Contains("peek")&&!mod;
             if(holding&&!peek&&unseen&&!pinned&&previewUntil==0){selection=0;boardHidden=false;unseen=false;ShowForInterval();refresh=true;}
-            holding=peek;matesKey=allow&&buttons.Contains("mates")&&!mod;
-            bool tickTeam=mapOverlay.Count>0&&now-lastRedraw>=350;
-            if(tickTeam){lastRedraw=now;mapOverlay.Expire(now);}
+            holding=peek;
+            if(mod&&style.TeamHold)teamShown=false;
             if(!holding&&!pinned&&now>=visibleUntil)boardHidden=true;
             bool draw=ShowingReport;
-            bool drawTeam=matesKey&&mapOverlay.Count>0;
+            bool drawTeam=teamShown&&allow&&!generalMode&&link!=null&&link.Connected;
+            bool tickTeam=drawTeam&&(now>=nextTeamPaint||refresh||nearby==null||!nearby.Visible);
+            if(tickTeam){mapOverlay.Expire(now);nextTeamPaint=mapOverlay.NextChange(now);}
             var area=(draw||drawTeam)?ForegroundGame.Area(activeWindow):Rectangle.Empty;
             if(area.IsEmpty){if(display!=null&&display.Visible)display.Hide();if(nearby!=null&&nearby.Visible)nearby.Hide();return;}
+            var report=draw?style.Destination(area,holding):Rectangle.Empty;
             if(draw){
                 if(display==null){
                     display=new GameOverlay();
                     display.Painter=PaintReport;
                 }
                 long stamp=shots[selection].PaintStamp(now,style,holding);
-                display.Present(style.Destination(area,holding),style.Opacity/100d,refresh||stamp!=displayedStamp);
+                display.Present(report,style.Opacity/100d,refresh||stamp!=displayedStamp);
                 displayedStamp=stamp;
             }else if(display!=null&&display.Visible)display.Hide();
             if(drawTeam){
                 if(nearby==null){
                     nearby=new GameOverlay();
-                    nearby.Painter=(g,s)=>mapOverlay.Draw(g,s,liveTime.ElapsedMilliseconds,style.MiniMap);
+                    nearby.Painter=(g,s)=>mapOverlay.Draw(g,s,liveTime.ElapsedMilliseconds,style.MiniMap,style.TeamNear);
                 }
-                int w=Math.Min(area.Width-20,Math.Max(340,Math.Min(area.Width/4,495)));
-                int size=Math.Min(area.Height-20,(style.MiniMap?w*2/3:0)+mapOverlay.Count*24+6);
-                bool left=style.Corner=="free"?style.OffsetX<5000:style.Corner.EndsWith("l");
-                int x=left?area.Right-w-16:area.Left+16;
-                nearby.Present(new Rectangle(x,area.Top+14,w,size),.91,refresh||tickTeam);
+                nearby.Present(style.TeamDestination(area,mapOverlay.Count,report),style.TeamOpacity/100d,tickTeam);
             }else if(nearby!=null&&nearby.Visible)nearby.Hide();
             refresh=false;
         }

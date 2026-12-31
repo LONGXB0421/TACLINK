@@ -31,6 +31,41 @@ namespace Squad {
             }
             return new Rectangle(area.Left+x,area.Top+y,w,h);
         }
+        public int TeamSize=24,TeamOpacity=85,TeamX=150,TeamY=200;
+        public bool TeamHold,TeamNear=true;
+        public string TeamCorner="auto";
+        public static int TeamRow(int width){return Math.Max(23,Math.Min(38,width/16));}
+        public Rectangle TeamDestination(Rectangle area,int count,Rectangle report){
+            if(area.Width<80||area.Height<40)return Rectangle.Empty;
+            int w=Math.Min(area.Width-12,Math.Min(Math.Max(272,area.Width*TeamSize/100),Math.Max(272,area.Height*13/10)));
+            if(count==0)w=Math.Min(w,216);
+            int h=Math.Min(area.Height-12,(MiniMap&&count>0?w*9/16:0)+Math.Max(1,count)*TeamRow(w)+8);
+            int dx=area.Width-w,dy=area.Height-h;
+            int pad=Math.Max(6,area.Width/90),x=Math.Min(pad,dx/2),y=Math.Min(pad,dy/2);
+            string corner=TeamCorner;
+            if(corner=="auto")corner=(Corner=="free"?OffsetX<5000:Corner.EndsWith("l"))?"tr":"tl";
+            if(corner=="free"){
+                x=(int)(((long)dx*TeamX+5000)/10000);y=(int)(((long)dy*TeamY+5000)/10000);
+            }else{
+                if(corner.EndsWith("r"))x=dx-x;
+                if(corner.StartsWith("b"))y=dy-y;
+            }
+            var wanted=new Rectangle(area.Left+x,area.Top+y,w,h);
+            if(report.IsEmpty||!wanted.IntersectsWith(report))return wanted;
+            // Move only for the lifetime of a conflicting callout. Never cover the red reticle.
+            long best=long.MaxValue;var result=Rectangle.Empty;
+            for(int i=0;i<4;i++){
+                var r=wanted;
+                if(i==0)r.X=report.Left-w-6;
+                if(i==1)r.X=report.Right+6;
+                if(i==2)r.Y=report.Top-h-6;
+                if(i==3)r.Y=report.Bottom+6;
+                if(!area.Contains(r))continue;
+                long distance=Math.Abs((long)r.X-wanted.X)+Math.Abs((long)r.Y-wanted.Y);
+                if(distance<best){best=distance;result=r;}
+            }
+            return result;
+        }
         public string Corner="br",Stamp="always";
         public bool MiniMap=true,AimFire=true,Detail=true;
         public Dictionary<string,int> Codes=new Dictionary<string,int>{
@@ -56,7 +91,14 @@ namespace Squad {
             s.Corner=msg.Str("corner","br");s.Stamp=msg.Str("stamp","always");
             s.OffsetX=Range(msg.Num("offsetX"),0,10000,9800);
             s.OffsetY=Range(msg.Num("offsetY"),0,10000,9750);
-            s.MiniMap=msg.Flag("minimap");
+            s.MiniMap=!msg.ContainsKey("minimap")||msg.Flag("minimap");
+            s.TeamHold=msg.Flag("teamHold");
+            s.TeamNear=!msg.ContainsKey("teamNear")||msg.Flag("teamNear");
+            s.TeamSize=Range(msg.Num("teamSize"),16,38,24);
+            s.TeamOpacity=Range(msg.Num("teamOpacity"),15,100,85);
+            s.TeamX=Range(msg.Num("teamX"),0,10000,150);s.TeamY=Range(msg.Num("teamY"),0,10000,200);
+            string corner=msg.Str("teamCorner","auto");
+            if(new[]{"tl","tr","bl","br","auto","free"}.Contains(corner))s.TeamCorner=corner;
             s.AimFire=!msg.ContainsKey("aimFire")||msg.Flag("aimFire");
             s.Detail=!msg.ContainsKey("detail")||msg.Flag("detail");
             object buttons;
@@ -154,7 +196,7 @@ namespace Squad {
             }
         }
     }
-    internal sealed class TeamLayer {
+    internal sealed partial class TeamLayer {
         internal class TeamMember{public int id{get;set;}public string name{get;set;}public bool enabled{get;set;}}
         internal class TeamState{public int slot{get;set;}public int map{get;set;}public int epoch{get;set;}public TeamMember[] members{get;set;}}
         internal class Coordinate{
@@ -163,7 +205,9 @@ namespace Squad {
         }
         readonly Dictionary<int,Coordinate> dots=new Dictionary<int,Coordinate>();
         TeamState team;
-        public void Reset(){dots.Clear();}
+        public int Revision{get;private set;}
+        partial void ClearTerrain();
+        public void Reset(){dots.Clear();Revision++;ClearTerrain();}
         public void RoomChanged(){Reset();team=null;}
         public int Count{get{return dots.Count;}}
         public string Name(int which){
@@ -194,77 +238,22 @@ namespace Squad {
             return true;
         }
         public void Remove(int id){dots.Remove(id);}
-        public void Expire(long time){foreach(int id in dots.Keys.ToArray())if(time-dots[id].at>180000)dots.Remove(id);}
+        public void Expire(long time){
+            foreach(int id in dots.Keys.ToArray())if(time-dots[id].at>=180000)dots.Remove(id);
+        }
+        // No repaint while hidden. Seconds are based on each sample's own age.
+        public long NextChange(long now){
+            long next=long.MaxValue;
+            foreach(var p in dots.Values){
+                long elapsed=Math.Max(0,now-p.at);
+                next=Math.Min(next,now+1000-elapsed%1000);
+            }
+            return next;
+        }
         static Color ColorFor(int id,int self){
             Color[] colors={Color.White,Color.FromArgb(255,218,112),Color.FromArgb(130,225,189),Color.FromArgb(140,201,255),Color.FromArgb(239,166,253),Color.FromArgb(255,149,125)};
             int k=id==self?1:(id==1?self:id);
             return colors[k>=0&&k<colors.Length?k:0];
-        }
-        public void Draw(Graphics g,Size size,long time,bool map){
-            if(team==null||dots.Count==0)return;
-            g.SmoothingMode=SmoothingMode.AntiAlias;
-            var all=dots.Values.OrderBy(t=>t.id).ToArray();
-            Coordinate me;dots.TryGetValue(team.slot,out me);
-            int w=size.Width,h=size.Height,lh=24;
-            int drawing=map?h-lh*all.Length-6:0;
-            using(var font=new Font("Microsoft YaHei UI",13,FontStyle.Regular,GraphicsUnit.Pixel))
-            using(var labels=new Font("Microsoft YaHei UI",12,FontStyle.Regular,GraphicsUnit.Pixel))
-            using(var grid=new Pen(Color.FromArgb(40,60,55))){
-                if(map&&drawing>55){
-                    for(int i=0;i<drawing;i+=36)g.DrawLine(grid,0,i,w,i);
-                    for(int i=0;i<w;i+=36)g.DrawLine(grid,i,0,i,drawing);
-                    double left=all.Min(p=>p.x),right=all.Max(p=>p.x),top=all.Max(p=>p.z),baseZ=all.Min(p=>p.z);
-                    double scale=Math.Min((w-70)/Math.Max(80,right-left),(drawing-56)/Math.Max(80,top-baseZ));
-                    Func<double,float> X=n=>(float)(w*.5+(n-(left+right)*.5)*scale);
-                    Func<double,float> Z=n=>(float)(drawing*.5-(n-(top+baseZ)*.5)*scale);
-                    var info=Data.Maps[team.map-1];
-                    var occupied=new List<RectangleF>();
-                    foreach(var p in all)occupied.Add(new RectangleF(X(p.x)-12,Z(p.z)-12,55,30));
-                    if(info.pts!=null)foreach(object[] poi in info.pts){
-                        string title=(string)poi[0];float x=X(Convert.ToDouble(poi[1])),z=Z(Convert.ToDouble(poi[2]));
-                        var shape=new RectangleF(x-3,z-4,title.Length*13+12,21);
-                        if(shape.X<=3||shape.Right>=w-3||shape.Y<18||shape.Bottom>drawing||occupied.Any(r=>r.IntersectsWith(shape)))continue;
-                        occupied.Add(shape);g.FillEllipse(Brushes.Gray,x-2,z,4,4);g.DrawString(title,labels,Brushes.DarkGray,x+3,z-6);
-                    }
-                    g.DrawString(info.name+"  +Z ↑",labels,Brushes.LightGray,5,3);
-                    foreach(var p in all){
-                        float x=X(p.x),z=Z(p.z);
-                        Color ink=Color.FromArgb(time-p.at>=15000?138:255,ColorFor(p.id,team.slot));
-                        using(var brush=new SolidBrush(ink))
-                        using(var pen=new Pen(ink,2.5f)){
-                            g.FillEllipse(brush,x-5,z-5,10,10);
-                            if(p.yaw.HasValue){
-                                double theta=p.yaw.Value*Math.PI/180;
-                                g.DrawLine(pen,x,z,x+16*(float)Math.Sin(theta),z-16*(float)Math.Cos(theta));
-                            }
-                            g.DrawString(p.id.ToString(),font,brush,x+6,z+3);
-                        }
-                    }
-                }
-                int index=0;
-                foreach(var p in all){
-                    var color=Color.FromArgb(time-p.at>=15000?145:255,ColorFor(p.id,team.slot));
-                    long seconds=Math.Max(0,time-p.at)/1000;
-                    string where="X "+Math.Round(p.x)+"  Z "+Math.Round(p.z);
-                    if(me!=null&&me!=p){
-                        double x=p.x-me.x,z=p.z-me.z,dist=Math.Sqrt(x*x+z*z);
-                        string clock="";
-                        if(me.yaw.HasValue&&dist>=1){
-                            int bearing=(int)Math.Round((Math.Atan2(x,z)*180/Math.PI-me.yaw.Value+360)/30)%12;
-                            clock=(bearing==0?12:bearing)+" 点  ";
-                        }
-                        where=clock+Math.Round(dist)+" m";
-                        if(Math.Abs(p.y-me.y)>1)where+=(p.y>me.y?" ↑":" ↓")+Math.Round(Math.Abs(p.y-me.y));
-                    }
-                    int line=drawing+3+index++*lh;
-                    using(var brush=new SolidBrush(color)){
-                        string name=Name(p.id);if(name.Length>6)name=name.Substring(0,5)+"…";
-                        g.DrawString(p.id+"  "+name,font,brush,7,line);
-                        g.DrawString(where,font,brush,120,line);
-                        g.DrawString(seconds+"秒前",font,brush,w-63,line);
-                    }
-                }
-            }
         }
     }
 }

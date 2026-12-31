@@ -1,7 +1,7 @@
 (()=>{
  const bridge=window.chrome?.webview||null;
  const native=!!bridge;
- let roomState=null,enabled=false,running=false,waiting=false,inDemo=false,view='report',folder='',currentInvite='',mode='create',mapView=true,near=false,quick=false;
+ let roomState=null,enabled=false,running=false,waiting=false,inDemo=false,view='report',folder='',currentInvite='',mode='create',mapView=true,near=true,quick=false;
  let positions=new Map(),cachedRoster='',demoStarted=0;
  const sample='2026-09-04[18-33]_7.86, 38.06, -27.57_-0.03307, -0.13322, 0.00384, -0.99053_21.87 (0).png';
  const isConnected=()=>!!roomState;
@@ -21,6 +21,8 @@
  for(const id of ['tmExampleMap','netMap','tmRoundMap'])mapsInto(id);
  for(let i=1;i<=12;i++)$('tmKey').add(new Option('F'+i,i));
  $('tmKey').value='10';
+ const chart=mountAtlas(),atlas=chart.dialog;
+ $('tmAtlas').onclick=()=>{stopQuick();chart.open(area().id)};
  function activate(next){
    view=next;
    if(playing())switchPanel(false);
@@ -40,18 +42,52 @@
  function stopQuick(){
    quick=false;show('tmQuick',false);txt('tmQuickText','');
  }
+ const holdTeam=()=>$('tmGesture').value==='hold';
+ let bindTimer=0;
+ window.teamKeyLabel=()=>{
+   txt('tmBindKey',bindName==='mates'?'请按键':nice(bindings.mates));
+   flag('tmBind',bindName==='mates');
+   txt('matesVerb',holdTeam()?'按住':'按');
+   txt('matesExplain',holdTeam()?'查看队友位置，松开收起':'显示或隐藏队友位置');
+ };
+ window.teamKeyInfo=(message,bad)=>{
+   clearTimeout(bindTimer);
+   const showNote=view==='team'&&!!message;
+   status(showNote?message:'',bad,'tmBindNote');show('tmBindNote',showNote);
+   if(showNote&&!bindName)bindTimer=setTimeout(()=>show('tmBindNote',false),3300);
+ };
+ $('tmBind').onclick=()=>{
+   stopQuick();bindName=bindName==='mates'?'':'mates';drawKeys();
+   keyInfo(bindName?'请按新键，Esc 取消。':'');
+ };
+ $('tmGesture').onchange=()=>{stopQuick();window.teamKeyLabel();window.updateLiveOptions?.()};
+ window.teamKeyLabel();
  window.matesPeek=()=>{
-   if((!enabled&&!inDemo)||!playing()&&view==='team'||inDialog())return;
+   if(!inDemo&&(!enabled||!playing()&&view==='team')||inDialog())return;
+   if(quick&&!holdTeam()){stopQuick();return}
    quick=true;show('tmQuick',true);drawQuick();
  };
- window.addEventListener('keyup',e=>{if(e.key.toUpperCase()===bindings.mates.toUpperCase())stopQuick()});
- window.addEventListener('pointerup',e=>{if('Mouse'+(e.button+1)===bindings.mates)stopQuick()});
+ window.addEventListener('keyup',e=>{if(holdTeam()&&e.key.toUpperCase()===bindings.mates.toUpperCase())stopQuick()});
+ window.addEventListener('pointerup',e=>{if(holdTeam()&&'Mouse'+(e.button+1)===bindings.mates)stopQuick()});
  window.addEventListener('blur',stopQuick);
  function drawQuick(){
    if(!quick)return;
    const ps=points();show('tmSmall',mapView&&ps.length>0);
-   if(mapView&&ps.length)TacticalMap.draw($('tmSmall'),area(),ps,slot(),true,true);
-   txt('tmQuickText',(inDemo?'示例 · ':'')+(ps.length?ps.map(p=>(p.id===slot()?'我':p.nick)+'  '+(p.id===slot()?TacticalMap.positionLabel(p,area()):TacticalMap.relative(p,positions.get(slot())))+'  '+ago(p.stamp)).join('\n'):'尚未收到位置'));
+   window.placement?.positionQuick(ps.length);
+   if(mapView&&ps.length)TacticalMap.draw($('tmSmall'),area(),ps,slot(),near,true);
+   const rows=$('tmQuickText');rows.replaceChildren();
+   if(!ps.length)rows.textContent='等待队友分享位置';
+   const mine=positions.get(slot());
+   for(const p of ps){
+     const row=document.createElement('div');
+     const name=document.createElement('b'),distance=document.createElement('span'),time=document.createElement('span');
+     name.textContent=p.id+'  '+(p.id===slot()?'我':p.nick);name.style.color=TacticalMap.color(p.id,slot());
+     distance.textContent=p.id===slot()||!mine?TacticalMap.positionLabel(p,area()):TacticalMap.relative(p,mine);
+     time.textContent=ago(p.stamp);
+     if(performance.now()-p.stamp>=15000)row.style.opacity='.62';
+     row.append(name,distance,time);rows.append(row);
+   }
+   window.placement?.positionQuick(ps.length);
  }
  function refreshList(){
    const m=area(),players=members(),own=positions.get(slot());
@@ -61,7 +97,7 @@
     for(const p of players){
       const v=positions.get(p.id);
       const row=document.createElement('div');row.className='tm-member';row.style.setProperty('--member',TacticalMap.color(p.id,slot()));
-      const name=document.createElement('b');name.append(document.createElement('i'),document.createTextNode(p.name+(p.id===slot()&&!inDemo?' · 我':'')));
+      const name=document.createElement('b'),badge=document.createElement('i');badge.textContent=p.id;name.append(badge,document.createTextNode(p.name+(p.id===slot()&&!inDemo?' · 我':'')));
       const address=document.createElement('span'),range=document.createElement('span'),age=document.createElement('span');
       if(v){
         address.textContent=TacticalMap.positionLabel(v,m);
@@ -78,6 +114,7 @@
    }
  }
  function redraw(){
+   if(document.hidden||atlas.open)return;
    if(quick)drawQuick();
    if(view!=='team'||playing()||!inDemo&&!enabled)return;
    if(!$('tmRoster').hidden)refreshList();
@@ -133,8 +170,9 @@
    txt('tmRoomOpen',linked?'查看房间':'创建或加入房间');
    show('tmEndDemo',demo&&mapView);show('tmBackDemo',demo&&!mapView);show('tmExampleMap',demo);
    show('tmScale',!empty&&mapView);show('tmNote',!empty);
-   txt('tmMapNote',m.pts.length?'地标距离为直线估算 · 高差不代表楼层':'此图仅含世界坐标网格');
+   txt('tmMapNote',mapView?'首层平面 · 浮窗同步全图或附近':'距离为直线估算 · 高差不代表楼层');
    show('tmAxes',mapView);
+   const axes=TacticalMap.oriented(m).axes;txt('tmAxes','+X '+axes[0]+'  ·  +Z '+axes[1]);
    show('tmRoster',active);show('tmReset',linked&&roomState.slot===1&&enabled);
    txt('tmCount',demo?'示例数据 · 未联网':!enabled?'当前没有位置数据':!linked?'尚未加入房间':ps.length+' / '+members().length+' 人有位置 · 15 秒后淡化');
    flag('tmMapMode',mapView);flag('tmListMode',!mapView);
@@ -147,10 +185,8 @@
  }
  function demo(){
    if(isConnected())return;
-   inDemo=true;demoStarted=performance.now();positions.clear();near=false;
-   const [a,b,c,d]=area().bounds,x=b-a,z=d-c;
-   const coords=area().id===1?[[164,31.6,-33,35],[244,34,18,204],[77,31.4,-114,289]]:
-     [[a+x*.42,31.6,c+z*.45,35],[a+x*.59,34,c+z*.65,204],[a+x*.32,31.4,c+z*.31,289]];
+   inDemo=true;demoStarted=performance.now();positions.clear();
+   const coords=TacticalMap.samplePoints(area());
    for(const [n,p] of coords.entries())positions.set(n+1,{x:p[0],y:p[1],z:p[2],yaw:p[3],stamp:demoStarted-[400,2200,16600][n]});
    sync();
  }
@@ -159,8 +195,8 @@
  $('tmEndDemo').onclick=endDemo;$('tmBackDemo').onclick=endDemo;
  $('tmMapMode').onclick=()=>{mapView=true;sync();window.updateLiveOptions?.()};
  $('tmListMode').onclick=()=>{mapView=false;sync();window.updateLiveOptions?.()};
- $('tmFull').onclick=()=>{near=false;redraw();sync()};
- $('tmNear').onclick=()=>{near=true;sync()};
+ $('tmFull').onclick=()=>{near=false;sync();window.updateLiveOptions?.()};
+ $('tmNear').onclick=()=>{near=true;sync();window.updateLiveOptions?.()};
  $('tmEnable').onclick=()=>{
    if(window.placement?.state.general)return;
    if(inDemo)return;
@@ -248,15 +284,23 @@
      remote?'通过 PeerJS 匹配，优先直接连接。双方可能获知彼此的网络地址。只邀请信任的队友，建议设密码。':'适合在同一私网内直连。选择 127.0.0.1 只能在本机测试。');
  }
  function busyRoom(value){
-   for(const id of ['netGo','netCreate','netJoin','netKind','netIp','netInvite','netNick','netPassword','netTitle','netMap'])$(id).disabled=value;
+   for(const id of ['netGo','netCreate','netJoin','netKind','netIp','netInvite','netNick','netForget','netPassword','netTitle','netMap'])$(id).disabled=value;
    show('netCancel',value);
    for(const id of ['netCustom','netRelayHost','netRelayUser','netRelayPass','netRelayOnly'])$(id).disabled=value;
  }
  $('netKind').onchange=networkType;$('netInvite').oninput=networkType;
  $('netCancel').onclick=()=>send('cancelJoin');
+ let named=false,nameTouched=false,unwritten=false;
+ function fillName(name){
+   named=!!name;nameTouched=false;
+   $('netNick').value=name||'侦察员';
+   show('netForget',named);show('netNickHint',!named);
+ }
+ $('netNick').oninput=()=>{nameTouched=true};
+ $('netForget').onclick=()=>send('forgetNickname');
  function selectRoom(next){
    clearRelay();$('netAdvanced').open=false;mode=next;const create=mode==='create';
-   if(!create&&$('netNick').value==='侦察员')$('netNick').value='队员'+Math.floor(10+Math.random()*90);
+   if(!create&&!named&&!nameTouched&&$('netNick').value==='侦察员')$('netNick').value='队员'+Math.floor(10+Math.random()*90);
    flag('netCreate',create);flag('netJoin',!create);txt('netGo',create?'创建房间':'加入房间');
    for(const id of ['netTitleWrap','netMapWrap'])show(id,create);networkType();
    show('netInviteWrap',!create);$('netInvite').required=!create;$('netTitle').required=create;
@@ -319,7 +363,21 @@
     case 'target':
       if(m.general){if(inDemo)endDemo();if(view==='team')activate('report');$('tmBound').checked=false}
       break;
+    case 'nickname':
+     unwritten=!m.saved;
+     if(m.saved){
+       fillName(m.nickname);
+       if(!m.nickname){$('netNick').value='';$('netNick').focus();roomStatus('本机已忘记昵称。下次成功进房时会保存新昵称。')}
+     }else roomStatus(m.nickname?'昵称未保存，请检查本机写入权限。':'未能清除昵称，请检查本机写入权限。',true);
+     break;
+    case 'terrain':
+      TacticalMap.supply(m.id,m.lines);
+      if(atlas.open&&+$('atlasMap').value===m.id)chart.draw();
+      if(area().id===m.id)redraw();
+      if(m.id===1)window.dispatchEvent(new Event('terrainPreview'));
+      break;
     case 'bootstrap':
+     if(typeof m.nickname==='string'&&!roomState)fillName(m.nickname);
      $('netIp').replaceChildren();for(const ip of m.addresses)$('netIp').add(new Option(ip+(ip==='127.0.0.1'?' · 仅本机':' · 局域网'),ip));
      folder=m.folder||'';document.body.dataset.desktop='ready';sync();break;
     case 'folder':folder=m.folder;$('tmBound').checked=false;form();break;
@@ -335,12 +393,12 @@
       backupChanged(m.invite);roomStatus(m.invite?'备用入口已开启。原异地邀请继续有效。':'已停止接受新的备用连接。');
       if(!m.invite)askRoutes();break;
     case 'rtcInfo':roomStatus(m.offline?'匹配服务重连中，已连接的队友可继续使用。':'异地匹配已恢复。',m.offline);break;
-    case 'connected':progress(0);currentInvite=m.invite;busyRoom(false);roomStatus('已连接。进房不会自动截图。');break;
+    case 'connected':progress(0);currentInvite=m.invite;busyRoom(false);roomStatus(unwritten?'已连接。昵称未保存，请检查本机写入权限。':'已连接。进房不会自动截图。',unwritten);break;
     case 'copied':roomStatus('邀请串已复制。');break;
     case 'roster':{
       if(!Array.isArray(m.members))return;
       if(roomState&&(roomState.epoch!==m.epoch||roomState.map!==m.map)){
-        forgetPoints();near=false;running=false;waiting=false;$('tmBound').checked=false;stopQuick();status('已切换到新一局，请核对地图后重新启动上传。');show('tmStats',false);
+        forgetPoints();running=false;waiting=false;$('tmBound').checked=false;stopQuick();status('已切换到新一局，请核对地图后重新启动上传。');show('tmStats',false);
       }
       roomState=m;
       for(const id of positions.keys())if(!m.members.some(v=>v.id===id&&v.enabled))positions.delete(id);
@@ -383,9 +441,10 @@
    window.dispatchEvent(new CustomEvent('squad-event',{detail:m}));
  }
  if(native){bridge.addEventListener('message',e=>receive(e.data));send('ready')}
- window.squadUI={native,send,openRoom,teamOpen:()=>enabled,mapMode:()=>mapView,refreshForm:form,setMapMode:v=>{mapView=v;sync()},room:()=>roomState,renderMini:()=>({players:inDemo||!enabled?[]:points(),slot:slot(),area:area(),mapView})};
+ window.squadUI={native,send,openRoom,teamOpen:()=>enabled,mapMode:()=>mapView,nearMode:()=>near,refreshForm:form,setMapMode:(v,n)=>{mapView=v;near=n;sync()},room:()=>roomState,renderMini:()=>({players:inDemo||!enabled?[]:points(),slot:slot(),area:area(),mapView})};
  selectRoom('create');activate(location.hash==='#team'?'team':'report');
  if(location.hash==='#demo'){activate('team');demo()}
+ document.addEventListener('visibilitychange',redraw);atlas.addEventListener('close',redraw);
  new ResizeObserver(()=>redraw()).observe($('tmPlace'));
  setInterval(()=>{
    if(!enabled&&!inDemo)return;

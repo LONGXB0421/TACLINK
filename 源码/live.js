@@ -157,7 +157,7 @@
  function options(){
    const o={opacity:+$('opacity').value,size:+$('size').value,frame:+$('frame').value,
      duration:+$('duration').value,corner:$('position').value,stamp:$('timeMode').value,
-     keys:{...bindings},minimap:app.mapMode(),aimFire:$('aimFire').checked,detail:$('imageDetail').value==='1',...window.placement.offset()};
+     keys:{...bindings},minimap:app.mapMode(),teamNear:app.nearMode(),teamHold:$('tmGesture').value==='hold',aimFire:$('aimFire').checked,detail:$('imageDetail').value==='1',...window.placement.offset()};
    const packed=JSON.stringify(o);
    if(lastOptions!==packed){send('appearance',o);lastOptions=packed}
    app.refreshForm();update();
@@ -171,13 +171,14 @@
  function restore(data){
    if(!data)return;
    for(const name of ['opacity','size','frame','duration'])$(name).value=data[name];
+   $('tmGesture').value=data.teamHold?'hold':'toggle';
    window.placement.restore(data);$('position').value=data.corner;$('timeMode').value=data.stamp;
    $('tmGap').value=data.interval;$('tmKey').value=data.key;$('phrases').value=data.words;
    setLevel(data.strictness??25);preferred=data.deviceKey||'';
    $('voiceStart').checked=!!data.voiceStart;$('verifySpeaker').checked=!!data.verifySpeaker;
    $('voiceLead').value=String(data.voiceLead||0);$('aimFire').checked=data.aimFire!==false;$('imageDetail').value=data.detail===false?'0':'1';
    for(const key of Object.keys(defaults))if(data.keys[key])bindings[key]=data.keys[key];
-   app.setMapMode(data.minimap);appearance();drawKeys();options();
+   app.setMapMode(data.minimap,data.teamNear!==false);appearance();drawKeys();options();
  }
  window.updateLiveOptions=options;
  visible('saveSetup',true);

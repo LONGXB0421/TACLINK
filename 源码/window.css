@@ -66,3 +66,11 @@ body.playing #sourceBar{display:none!important}
 }
 @media(max-height:650px){#placeDialog .dialogMain{gap:7px;padding:10px 16px}#placeDialog .titlebar{padding:4px 15px}#placeHelp{font-size:11px}}
 @media(max-width:480px){#placePresets button{padding:5px 6px;font-size:12px}#placePixels{width:100%}#placeViewport{min-height:30px}#sourceBar{padding:9px}.pick-mode button{font-size:12px;padding:5px 6px}.pick-buttons button{font-size:12px;padding:5px 6px}#sourceBar{gap:5px}.pick-info{margin-top:5px}}
+#placeTeamStyle{display:grid;grid-template-columns:auto 1fr 44px auto 1fr 44px;gap:10px;align-items:center;font-size:13px}
+#placeTeamStyle input{width:100%;min-width:0}
+#placeTeamStyle output{font-variant-numeric:tabular-nums;color:var(--positive)}
+#placeReportGhost{position:absolute;border:1px dashed #aabdb297;background:#8fb2ac15;color:#b5c8bf;display:grid;place-items:center;pointer-events:none;overflow:hidden;font-size:12px}
+#placeReportGhost.conflict{border-color:#ffbf76;background:#ffbf7619;color:#ffcf96}
+#placeTile.team .box,#placeTile.team .place-stamp{display:none}
+#placeAuto{color:var(--positive)}
+@media(max-width:565px){#placeTeamStyle{grid-template-columns:auto 1fr 36px}}

@@ -34,7 +34,11 @@ namespace Squad {
             public int id{get;set;}
             public string name{get;set;}
             public double[] bounds{get;set;}
+            public double rotation{get;set;}
+            public double[] frame{get;set;}
+            public double[] grid{get;set;}
             public object[][] pts{get;set;}
+            public Dictionary<string,double[][]> lines{get;set;}
         }
         public static readonly MapRecord[] Maps=new JavaScriptSerializer().Deserialize<MapRecord[]>(Resource("maps"));
         public static bool MapOK(int id){return id>0&&id<=Maps.Length&&Maps[id-1].id==id;}

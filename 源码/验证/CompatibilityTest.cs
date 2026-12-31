@@ -85,7 +85,7 @@ namespace Squad {
             try{
                 if(args.Length!=1)return 2;
                 if(args[0]=="--guest")return Guest();
-                if(args[0]!="v1.3.1.exe"&&args[0]!="v1.3.2.exe")return 2;
+                if(args[0]!="v1.3.2.exe"&&args[0]!="v1.3.3.exe")return 2;
                 return Host(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,args[0]));
             }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         }

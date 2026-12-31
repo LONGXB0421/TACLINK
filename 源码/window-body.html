@@ -26,17 +26,22 @@
   <div class="titlebar"><h2 id="placeTitle">调整报点小窗位置</h2><button class="ghost" id="placeClose" aria-label="关闭">×</button></div>
   <div class="dialogMain">
     <div class="split place-intro"><span>拖动小窗，或点击网格定位。方向键微调，按住 Shift 每次移动 10 像素。</span><small id="placeShape"></small></div>
+    <div id="placeTeamStyle" hidden>
+      <label for="placeTeamSize">宽度</label><input type="range" id="placeTeamSize" min="16" max="38" value="24"><output for="placeTeamSize" id="placeTeamSizeVal"></output>
+      <label for="placeTeamOpacity">不透明度</label><input type="range" id="placeTeamOpacity" min="15" max="100" value="85"><output for="placeTeamOpacity" id="placeTeamOpacityVal"></output>
+    </div>
     <div id="placeViewport">
       <div id="placeArea">
         <div class="guideX"></div><div class="guideY"></div>
         <span class="crosshair" aria-hidden="true">+</span>
+        <div id="placeReportGhost" hidden aria-hidden="true">报点图</div>
         <button type="button" id="placeTile" aria-label="移动预览小窗" aria-describedby="placePixels">
           <canvas id="placePicture" width="480" height="270"></canvas><span class="box"></span><span class="place-stamp">我 · 0秒前</span>
         </button>
       </div>
     </div>
     <div id="placePresets">
-      <button data-preset="tl">左上</button><button data-preset="tr">右上</button><button data-preset="center">居中</button><button data-preset="bl">左下</button><button data-preset="br">右下</button>
+      <button data-preset="auto" id="placeAuto" hidden>自动避让</button><button data-preset="tl">左上</button><button data-preset="tr">右上</button><button data-preset="center">居中</button><button data-preset="bl">左下</button><button data-preset="br">右下</button>
       <button type="button" id="placeZoom" aria-pressed="false">放大预览</button><span id="placePixels"></span>
     </div>
     <div class="axis-controls">

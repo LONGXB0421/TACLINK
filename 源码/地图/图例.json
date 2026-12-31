@@ -1,0 +1,13 @@
+[
+  {"layer":"ground",    "fill":"#293a41", "stroke":"#78929a", "width":1.1},
+  {"layer":"relief",    "fill":"#1c2932", "stroke":"#1c2932", "width":0.4},
+  {"layer":"slab",      "fill":"#4c5f68", "stroke":"#667983", "width":0.45},
+  {"layer":"lane",      "fill":"#a79b80", "stroke":"#cfbf99", "width":0.66},
+  {"layer":"water",     "fill":"#20577d", "stroke":"#61aad4", "width":1.05},
+  {"layer":"fringe",    "fill":"#754248", "stroke":"#b76766", "width":0.75},
+  {"layer":"track",     "fill":"#c0cdd2", "stroke":"#93a5ac", "width":0.55},
+  {"layer":"span",      "fill":"#c5b597", "stroke":"#e6d9ba", "width":0.6},
+  {"layer":"structure", "fill":"#5b9c86", "stroke":"#aff2d2", "width":1.65},
+  {"layer":"wall",      "fill":"#0e1a1f", "stroke":"#0e1a1f", "width":0.46,"roomFill":"#b9d7e0","roomStroke":"#b2cfd8","roomWidth":0.84},
+  {"layer":"stair",     "fill":"#e9ac5c", "stroke":"#ffd493", "width":0.48}
+]

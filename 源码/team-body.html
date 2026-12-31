@@ -4,19 +4,31 @@
       <h2>队友位置 <span id="teamState">已关闭</span></h2>
       <p id="teamExplain">进房不会截图。开启后可以查看队友，上传自己的位置需另行启动。</p>
     </div>
+    <div class="tm-hud-tools">
+      <div class="tm-hotkey">
+        <button id="tmBind" title="点击后按新的浮窗快捷键" aria-pressed="false">位置浮窗 <kbd id="tmBindKey">F6</kbd></button>
+        <select id="tmGesture" aria-label="位置浮窗的显示方式">
+          <option value="toggle">按一下切换</option><option value="hold">按住显示</option>
+        </select>
+      </div>
+      <button id="tmArrange" class="ghost" title="设置队友浮窗的大小、透明度和位置"><svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M2 7V2h5m6 0h5v5m0 6v5h-5m-6 0H2v-5"/><rect x="5" y="6" width="7" height="5" rx="1"/></svg>调整浮窗</button>
+      <span id="tmBindNote" role="status" hidden></span>
+    </div>
     <button role="switch" id="tmEnable" aria-checked="false" aria-label="队友位置"><span></span></button>
   </div>
   <div class="tm-grid">
     <section class="panel tm-board">
       <div class="titlebar">
         <div class="row"><h2 id="tmMapName">小队视图</h2><span id="tmType" class="tm-tag">未连接</span></div>
+        <div class="row tm-mode-tools">
+        <button id="tmAtlas" class="ghost" title="离线浏览全部地图，不改变房间"><svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-linejoin="round" stroke-width="1.5" fill="none" aria-hidden="true"><path d="M1.5 4.5 7 2l6 2.5L18.5 2v13.5L13 18l-6-2.5L1.5 18ZM7 2v13.5M13 4.5V18"/></svg>地图册</button>
         <div class="row tm-view" role="group" aria-label="位置显示方式">
           <button id="tmListMode" aria-pressed="false">列表</button>
           <button id="tmMapMode" aria-pressed="true">二维图</button>
-        </div>
+        </div></div>
       </div>
       <div class="tm-place" id="tmPlace">
-        <canvas id="tmCanvas" aria-label="队友地标示意图，地图以世界坐标轴对齐"></canvas>
+        <canvas id="tmCanvas" aria-label="队友位置首层平面图"></canvas>
         <div id="tmEmpty">
           <svg viewBox="0 0 75 75" aria-hidden="true"><circle cx="37.5" cy="37.5" r="29"/><circle cx="37.5" cy="37.5" r="17"/><path d="M37 1v12M37 63v11M2 37h11M62 37h12"/><path d="m24 47 21-21 6 26-12-9Z" fill="currentColor" stroke-width="1"/></svg>
           <h3 id="tmEmptyTitle">队友位置已关闭</h3>
@@ -33,7 +45,7 @@
       </div>
       <div class="tm-foot" id="tmNote" hidden>
         <span id="tmMapNote"></span>
-        <span id="tmAxes">+X 向右 · +Z 向上</span>
+        <span id="tmAxes"></span>
       </div>
       <div class="tm-roster" id="tmRoster" hidden></div>
       <div class="tm-bottom">
@@ -81,7 +93,7 @@
   </div>
   <footer><span>时间表示上一次采样距今的秒数。移动后位置可能已改变。</span><span>关闭本功能不会退出房间或清空报点。</span></footer>
 </main>
-<div id="tmQuick" hidden><canvas id="tmSmall" aria-label="临时队友位置图"></canvas><div id="tmQuickText"></div></div>
+<div id="tmQuick" hidden><canvas id="tmSmall" aria-label="队友位置预览"></canvas><div id="tmQuickText"></div></div>
 <dialog id="netRoom" aria-labelledby="netHeading">
   <div class="titlebar"><h2 id="netHeading">小队房间</h2><button class="ghost" id="netClose" aria-label="关闭房间设置">×</button></div>
   <div class="dialogMain">
@@ -91,7 +103,7 @@
         <button id="netCreate" aria-pressed="true">创建房间</button><button id="netJoin" aria-pressed="false">加入房间</button>
       </div>
       <form class="roomForm" id="netSubmit" autocomplete="off">
-        <label class="field">我的昵称<input type="text" id="netNick" maxlength="10" value="侦察员" required></label>
+        <div class="field"><div class="nick-line"><label for="netNick">我的昵称</label><span id="netNickHint">成功进房后自动记住</span><button type="button" id="netForget" hidden>忘记昵称</button></div><input type="text" id="netNick" maxlength="10" value="侦察员" autocomplete="off" required></div>
         <label class="field" id="netTitleWrap">房间名称<input id="netTitle" type="text" maxlength="18" value="晚班小队"></label>
         <label class="field" id="netKindWrap">联机方式<select id="netKind"><option value="remote">异地联机 · 邀请加入</option><option value="local">局域网 / 仅本机</option></select></label>
         <label class="field" id="netIpWrap" hidden>房主地址<select id="netIp"></select></label>

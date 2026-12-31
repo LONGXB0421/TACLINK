@@ -1,0 +1,21 @@
+<dialog id="atlasDialog" aria-labelledby="atlasTitle">
+  <div class="titlebar"><div class="row"><h2 id="atlasTitle">离线地图册</h2><span id="atlasCount" class="tm-tag"></span></div><button id="atlasClose" class="ghost" aria-label="关闭地图册">×</button></div>
+  <div class="atlas-controls">
+    <div class="row">
+      <button id="atlasPrev" aria-label="上一张图" title="上一张图（←）">‹</button>
+      <select id="atlasMap" aria-label="浏览地图"></select>
+      <button id="atlasNext" aria-label="下一张图" title="下一张图（→）">›</button>
+      <select id="atlasSpot" aria-label="定位地标" title="直接跳转到地标"></select>
+    </div>
+    <small>点击地名定位 · 滚轮缩放 · 双击复位</small>
+    <div class="row">
+      <button id="atlasLabels" class="ghost" aria-pressed="true" title="隐藏地图册中的地名"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6V3h14v3M10 3v14m-3 0h6"/></svg>地名</button>
+      <button id="atlasLess" aria-label="缩小">−</button><button id="atlasHome" title="恢复全图" aria-label="恢复全图">100%</button><button id="atlasMore" aria-label="放大">+</button>
+    </div>
+  </div>
+  <canvas id="atlasCanvas" tabindex="0" aria-label="首层平面图"></canvas>
+  <div class="atlas-foot">
+    <div id="atlasLegend"><span data-layer="structure">建筑</span><span data-layer="lane span">道路</span><span data-layer="water">水域</span><span data-layer="track">轨道</span><span data-layer="stair">楼梯</span><span data-layer="fringe">警戒区</span></div>
+    <small>仅显示首层，无法判断所在楼层。浏览不改变房间地图。</small>
+  </div>
+</dialog>

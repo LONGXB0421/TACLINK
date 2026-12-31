@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="author" content="LONGXB">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>战术数据链 TACLINK · 离线地图册</title>
+<style>
+{{styles}}
+body{background:#0c1317}
+#atlasClose{display:none}
+#atlasDialog{width:min(1660px,97vw);max-height:none;height:96vh;margin:2vh auto;display:flex;flex-direction:column;overflow:auto;position:relative}
+#atlasCanvas{height:0;min-height:270px;flex:1 0 270px}
+#atlasTitle{font-size:18px;letter-spacing:.3px}
+#atlasTitle b{color:#ffda70;font-weight:800;letter-spacing:2px;margin-right:12px}
+#atlasDialog .titlebar{padding:12px 20px}
+#atlasDialog .atlas-foot{padding:10px 20px}
+#atlasDialog .atlas-foot small{font-size:12px}
+@media(max-width:650px){
+  #atlasDialog{width:100%;height:100dvh;margin:0;border-radius:0;border:0}
+  #atlasDialog .titlebar{padding:6px 10px}
+  .atlas-controls{justify-content:center;gap:10px}
+  .atlas-controls .row{gap:4px}
+  #atlasSpot{width:110px;margin-left:3px}
+  #atlasMap{width:100px}
+  #atlasTitle{font-size:16px}
+  #atlasDialog .atlas-foot{padding:9px 10px}
+}
+</style>
+</head>
+<body>
+{{dialog}}
+<script>
+'use strict';
+const $=id=>document.getElementById(id),clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+const terrainPalette={{palette}};
+const squadMaps={{maps}};
+const localCharts={{charts}};
+{{renderer}}
+{{atlas}}
+$('atlasTitle').innerHTML='<b>TACLINK</b>离线地图册';
+document.querySelector('.atlas-foot small').textContent='首层平面 · 地理参考 EFTarkov / tarkov.dev · LONGXB';
+const preview=mountAtlas();
+function showReference(){
+  const [id,spot]=location.hash.slice(1).split('/').map(Number);
+  const start=squadMaps[id-1]?.id||9;
+  preview.dialog.open=true;
+  preview.open(start);
+  if(Number.isInteger(spot)&&squadMaps[start-1].pts[spot]){
+    $('atlasSpot').value=spot;$('atlasSpot').dispatchEvent(new Event('change'));
+  }
+}
+showReference();
+window.addEventListener('hashchange',showReference);
+</script>
+</body>
+</html>

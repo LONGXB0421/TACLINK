@@ -1,4 +1,4 @@
-TACLINK v1.3.2 语音组件与模型
+TACLINK v1.3.3 语音组件与模型
 
 sherpa-onnx 1.12.40 (k2-fsa, Apache-2.0) · CPU runtime, Windows x64
 https://github.com/k2-fsa/sherpa-onnx/tree/v1.12.40

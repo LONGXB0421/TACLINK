@@ -14,6 +14,37 @@ namespace Squad {
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SquadCallouts");
 #endif
         public static string Location{get{return Path.Combine(Folder,"preferences.json");}}
+        // A successful room handshake may remember only the locally typed name, without
+        // committing other unsaved options, an invitation, or any host-supplied member name.
+        internal static string NicknameFile{get{return Path.Combine(Folder,"nickname.txt");}}
+        public static string Nickname(){
+            try{
+                var file=new FileInfo(NicknameFile);
+                if(!file.Exists||file.Length>64||(file.Attributes&FileAttributes.ReparsePoint)!=0||
+                    (File.GetAttributes(Folder)&FileAttributes.ReparsePoint)!=0)return "";
+                return Data.Limit(File.ReadAllText(file.FullName,new UTF8Encoding(false,true)),10);
+            }catch{return "";}
+        }
+        public static bool Remember(string value){
+            try{
+                string name=value==""?"":Data.Limit(value,10);
+                if(name!=""&&name==Nickname())return true;
+                Directory.CreateDirectory(Folder);
+                if((File.GetAttributes(Folder)&FileAttributes.ReparsePoint)!=0)return false;
+                if(File.Exists(NicknameFile)&&(File.GetAttributes(NicknameFile)&FileAttributes.ReparsePoint)!=0)return false;
+                if(name=="")File.Delete(NicknameFile);
+                else WriteSetting(NicknameFile,name);
+                return true;
+            }catch{return false;}
+        }
+        static void WriteSetting(string path,string text){
+            string temp=Path.Combine(Folder,Guid.NewGuid().ToString("N")+".tmp");
+            try{
+                File.WriteAllText(temp,text,new UTF8Encoding(false,true));
+                if(File.Exists(path))File.Replace(temp,path,null);
+                else File.Move(temp,path);
+            }finally{if(File.Exists(temp))File.Delete(temp);}
+        }
         static object Filter(Dictionary<string,object> obj){
             var v=OverlaySettings.Read(obj);
             int gap=obj.Num("interval"),key=obj.Num("key"),level=obj.Num("strictness",25);
@@ -37,6 +68,7 @@ namespace Squad {
             }
             if(keys.Values.Contains("F"+key))throw new InvalidOperationException("报点和定位不能用同一个按键");
             return new{opacity=v.Opacity,size=v.Size,frame=v.Frame,duration=v.Duration,stamp=v.Stamp,corner=v.Corner,offsetX=v.OffsetX,offsetY=v.OffsetY,minimap=v.MiniMap,interval=gap,key=key,
+                teamHold=v.TeamHold,teamNear=v.TeamNear,teamSize=v.TeamSize,teamOpacity=v.TeamOpacity,teamCorner=v.TeamCorner,teamX=v.TeamX,teamY=v.TeamY,
                 strictness=level,words=words,keys=keys,deviceKey=device,aimFire=v.AimFire,voiceLead=lead,detail=v.Detail,
                 voiceStart=obj.Flag("voiceStart")&&device.Length==64,verifySpeaker=obj.Flag("verifySpeaker")&&device.Length==64};
         }
@@ -63,10 +95,7 @@ namespace Squad {
             var value=Filter(input);
             Directory.CreateDirectory(Folder);
             if((File.GetAttributes(Folder)&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("无法使用链接目录保存设置");
-            var temp=Path.Combine(Folder,Guid.NewGuid().ToString("N")+".tmp");
-            File.WriteAllText(temp,Data.Json(value),new UTF8Encoding(false));
-            if(File.Exists(Location))File.Replace(temp,Location,null);
-            else File.Move(temp,Location);
+            WriteSetting(Location,Data.Json(value));
         }
     }
 }
