@@ -46,9 +46,15 @@ namespace Squad {
             // command. Only explicitly configured words may trigger a screenshot.
             var spoken=words.ToArray();
             var extra=new List<string>();
-            if(spoken.Contains("报点"))extra.AddRange(new[]{"别报点","不用报点","不要报点","不需要报点","怎么报点","早点","标点","慢点","跑快点"});
-            if(spoken.Contains("看这里"))extra.AddRange(new[]{"我在这里","在这里","看那里","看着你","别看这里"});
-            if(spoken.Contains("红框标记"))extra.AddRange(new[]{"红框标志","红框标识","红色标记","别红框标记"});
+            // A negative instruction contains the exact keyword too. Let the same
+            // streaming decoder compete on the longer phrase for every user word.
+            foreach(string word in spoken){
+                foreach(string prefix in new[]{"别","不要","不用","不需要","不许","禁止","取消","不能","没说","别再","不要再","停止","不必"})
+                    extra.Add(prefix+word);
+            }
+            if(spoken.Contains("报点"))extra.AddRange(new[]{"怎么报点","早点","标点","慢点","跑快点"});
+            if(spoken.Contains("看这里"))extra.AddRange(new[]{"我在这里","在这里","看那里","看着你"});
+            if(spoken.Contains("红框标记"))extra.AddRange(new[]{"红框标志","红框标识","红色标记"});
             if(spoken.Contains("打红框"))extra.Add("打红光");
             foreach(var word in spoken.Concat(extra)){
                 var variants=new List<string>{""};
@@ -120,6 +126,7 @@ namespace Squad {
 
     internal sealed class WordSpotter:IDisposable {
         IntPtr decoder,stream;
+        public int FirstTokenMs{get;private set;}
         public WordSpotter(string dir,string commands,int level){
             decoder=VoiceNative.CreateKws(Path.Combine(dir,"encoder.onnx"),Path.Combine(dir,"decoder.onnx"),
                 Path.Combine(dir,"joiner.onnx"),Path.Combine(dir,"tokens.txt"),commands,level/100f);
@@ -129,13 +136,15 @@ namespace Squad {
             stream=IntPtr.Zero;
         }
         public string Accept(float[] x,int n,bool end=false){
+            FirstTokenMs=-1;
             if(stream==IntPtr.Zero)stream=VoiceNative.Check(VoiceNative.SherpaOnnxCreateKeywordStream(decoder));
             if(n>0)VoiceNative.SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,x,n);
             if(end)VoiceNative.SherpaOnnxOnlineStreamInputFinished(stream);
             while(VoiceNative.SherpaOnnxIsKeywordStreamReady(decoder,stream)!=0){
                 VoiceNative.SherpaOnnxDecodeKeywordStream(decoder,stream);
-                var result=VoiceNative.Read(decoder,stream);
-                if(!String.IsNullOrEmpty(result))return result;
+                int offset;
+                var result=VoiceNative.Read(decoder,stream,out offset);
+                if(!String.IsNullOrEmpty(result)){FirstTokenMs=offset;return result;}
             }
             return "";
         }

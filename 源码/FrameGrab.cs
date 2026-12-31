@@ -38,10 +38,8 @@ namespace Squad {
             IntPtr h=Active();uint pid;
             if(h==IntPtr.Zero||IsIconic(h)||!IsWindowVisible(h)||GetWindowThreadProcessId(h,out pid)==0)return IntPtr.Zero;
             try{
-                using(var p=Process.GetProcessById((int)pid)){
-                    if(!p.ProcessName.Equals("EscapeFromTarkov",StringComparison.OrdinalIgnoreCase))return IntPtr.Zero;
-                }
-                return h==Active()?h:IntPtr.Zero;
+                uint after;
+                return WindowIdentity.IsGame(pid)&&h==Active()&&GetWindowThreadProcessId(h,out after)!=0&&pid==after?h:IntPtr.Zero;
             }catch{return IntPtr.Zero;}
         }
         public static Rectangle Area(IntPtr window){

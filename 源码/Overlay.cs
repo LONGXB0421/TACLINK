@@ -105,23 +105,34 @@ namespace Squad {
         public bool Voice;
         public Image Photo;
         readonly MemoryStream stream;
+        readonly byte[] encoded;
+        public bool InPanel,Self;
+        public string Jpeg(){return Convert.ToBase64String(encoded,ReportPacket.Prefix,Bytes);}
         public string Status="";
         public bool AwaitingWrite,RecallRequested;
+        public Action CancelPending;
         public long ConfirmBy;
         public int Bytes,ProcessingMs;
         public BoardShot(byte[] packet,string nick,long when,int slot=0){
             Slot=slot==0?packet[1]:slot;Serial=ReportPacket.Number(packet);At=when-ReportPacket.Age(packet);
             Author=nick;Voice=packet[8]!=0;Bytes=packet.Length-ReportPacket.Prefix;ProcessingMs=ReportPacket.Age(packet);
+            encoded=packet;
             stream=new MemoryStream(packet,ReportPacket.Prefix,packet.Length-ReportPacket.Prefix,false);
             Photo=Image.FromStream(stream,false,true);
             if(!ReportPacket.ValidSize(Photo.Width,Photo.Height)){Dispose();throw new InvalidDataException("错误报点尺寸");}
         }
         public void Dispose(){Photo.Dispose();stream.Dispose();}
+        // A hidden caption only changes at the solid-to-dashed transition.
+        public long PaintStamp(long now,OverlaySettings settings,bool zoom){
+            long seconds=Math.Max(0,now-At)/1000;
+            if(settings.Stamp=="off"||settings.Stamp=="peek"&&!zoom)return seconds>=8?-3:-2;
+            return seconds;
+        }
         public void Draw(Graphics g,Size size,OverlaySettings settings,long now,bool old,bool zoom){
             int w=size.Width,h=size.Height,side=w*settings.Frame/100;
             g.InterpolationMode=InterpolationMode.Bilinear;
             g.DrawImage(Photo,new Rectangle(0,0,w,h));
-            int seconds=(int)Math.Max(0,now-At)/1000;
+            long seconds=Math.Max(0,now-At)/1000;
             float stroke=Math.Max(2f,Math.Min(3f,w/250f));
             using(var shadow=new Pen(Color.FromArgb(155,15,10,10),stroke+2))
             using(var pen=new Pen(Color.FromArgb(255,54,52),stroke)){

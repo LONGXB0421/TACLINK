@@ -8,13 +8,13 @@ using System.Threading;
 namespace Squad {
     // SslStream sees a reliable ordered byte stream. Only TLS records cross the UI bridge.
     internal sealed class ChannelStream:Stream{
-        internal const int Chunk=12288;
+        internal const int Chunk=12288,Window=12;
         const int Limit=384*1024;
         readonly object gate=new object(),writer=new object();
         readonly Queue<byte[]> pending=new Queue<byte[]>();
         readonly Action<string> send;
         readonly Action close;
-        int cursor,buffered;
+        int cursor,buffered,inFlight;
         volatile bool finished;
         public ChannelStream(Action<string> sender,Action stop){send=sender;close=stop;ReadTimeout=9000;WriteTimeout=3500;}
         public void Push(byte[] data){
@@ -52,10 +52,25 @@ namespace Squad {
                 return n;
             }
         }
+        // Credits belong to this channel only. A slow browser or remote must
+        // never consume another member's allowance or block the WebView thread.
+        internal void Sent(){
+            lock(gate){
+                if(inFlight>0){inFlight--;Monitor.PulseAll(gate);}
+            }
+        }
         public override void Write(byte[] b,int offset,int length){
             lock(writer){
+                long start=Stopwatch.GetTimestamp();
                 while(length>0){
-                    if(finished)throw new IOException("异地连接已结束");
+                    lock(gate){
+                        while(!finished&&inFlight>=Window){
+                            int left=WriteTimeout<0?3500:WriteTimeout-(int)((Stopwatch.GetTimestamp()-start)*1000/Stopwatch.Frequency);
+                            if(left<=0||!Monitor.Wait(gate,left))throw new IOException("异地发送超时");
+                        }
+                        if(finished)throw new IOException("异地连接已结束");
+                        inFlight++;
+                    }
                     int size=Math.Min(length,Chunk);
                     send(Convert.ToBase64String(b,offset,size));offset+=size;length-=size;
                 }
@@ -80,7 +95,7 @@ namespace Squad {
         string failure;
         bool ready;
         volatile bool ended;
-        int outbound,progress;
+        int progress;
         public RtcNetwork(int id,Action<object> publish,Func<bool> active,Action<string> closed){
             session=id;post=publish;current=active;lost=closed;
         }
@@ -111,9 +126,6 @@ namespace Squad {
         }
         void Send(int key,string text){
             if(ended||!current())throw new IOException();
-            if(Interlocked.Increment(ref outbound)>128){
-                Interlocked.Decrement(ref outbound);throw new IOException("网络繁忙");
-            }
             post(new{kind="rtc",eventName="data",session=session,key=key,body=text});
         }
         static string Explain(string why){
@@ -132,11 +144,10 @@ namespace Squad {
         public void Handle(Dictionary<string,object> msg){
             if(ended||!current()||msg.Num("session")!=session)return;
             string kind=msg.Str("eventName");int key=msg.Num("key");
-            if(kind=="sent"){if(outbound>0)Interlocked.Decrement(ref outbound);return;}
             if(kind=="progress"&&host==null){
                 int stage=msg.Num("stage");
                 if(stage<1||stage>4)return;
-                lock(gate){if(ready||ended)return;progress=Math.Max(stage,progress);}
+                lock(gate){if(ready||ended)return;progress=stage;}
                 post(new{kind="joinStep",session,stage,retry=msg.Flag("retry")});
                 return;
             }
@@ -159,6 +170,7 @@ namespace Squad {
                 if(!host.Admit(pipe))pipe.Dispose();return;
             }
             lock(gate){if(!clients.TryGetValue(key,out pipe))return;}
+            if(kind=="sent"){pipe.Sent();return;}
             if(kind=="data"){
                 string text=msg.Str("body");
                 if(text.Length==0||text.Length>ChannelStream.Chunk*4/3){pipe.Dispose();return;}

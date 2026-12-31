@@ -2,7 +2,7 @@
  const bridge=window.chrome?.webview;
  if(!bridge)return;
  let work=null;
- const chunk=12288;
+ const chunk=12288,highWater=128*1024,lowWater=64*1024;
  const emit=(w,eventName,fields={})=>{
    if(w===work)bridge.postMessage({op:'rtc',session:w.session,eventName,...fields});
  };
@@ -62,7 +62,7 @@
    const p=w.peer;w.peer=null;
    const links=[...w.links.values()];w.links.clear();
    for(const item of links){
-      clearTimeout(item.limit);
+      clearTimeout(item.limit);clearTimeout(item.flushTimer);item.backlog.length=0;
       try{item.conn.close()}catch{}
    }
    try{p?.destroy()}catch{}
@@ -84,7 +84,10 @@
  function retryGuest(w){
    if(w!==work||w.terminal||w.serving||w.stage>=4||!w.peer)return;
    if(w.round===0){
-     dropAttempt(w);w.round=1;w.stage=0;step(w,1);
+     dropAttempt(w);w.round=1;w.stage=0;
+     // Identify the failure of this attempt. A relay or an answer from the
+     // abandoned connection cannot establish progress for the replacement.
+     w.matched=w.answered=w.relay=w.relayError=false;step(w,1);
      w.retry=setTimeout(()=>{if(w===work&&!w.terminal)connect(w)},600);
      return;
    }
@@ -96,17 +99,38 @@
  function retire(w,key,grace=false){
     const item=w.links.get(key);
     if(!item)return;
-    w.links.delete(key);clearTimeout(item.limit);
+    w.links.delete(key);clearTimeout(item.limit);clearTimeout(item.flushTimer);item.backlog.length=0;
     if(item.active)emit(w,'closed',{key});
     const close=()=>{try{item.conn.close()}catch{}};
     if(grace)setTimeout(close,125);else close();
     if(!item.active&&!w.serving)retryGuest(w);
  }
+ // Accept at most one native credit window. Resume on bufferedamountlow,
+ // including when the settings window is minimized and JS timers are throttled.
+ function flush(w,key,item){
+   if(w!==work||w.links.get(key)!==item)return;
+   clearTimeout(item.flushTimer);
+   const c=item.conn;
+   try{
+     while(item.backlog.length){
+       if(!c.open){retire(w,key);return}
+       if(c.dataChannel?.bufferedAmount>highWater){
+         item.flushTimer=setTimeout(()=>flush(w,key,item),120);
+         return;
+       }
+       const body=item.backlog.shift();
+       const binary=atob(body),payload=new Uint8Array(binary.length);
+       for(let i=0;i<binary.length;i++)payload[i]=binary.charCodeAt(i);
+       c.send(payload.buffer);
+       emit(w,'sent',{key});
+     }
+   }catch{retire(w,key)}
+ }
  function attach(w,conn){
    if(!conn){if(!w.serving)retryGuest(w);return}
    if(w!==work||w.links.size>=8||!/^sc-[a-f0-9]{32}$/.test(conn.peer)||conn.serialization!=='raw'||
       !w.serving&&conn.peer!==w.target){conn.close();return}
-   const key=++w.serial,item={active:false,conn};
+   const key=++w.serial,item={active:false,conn,backlog:[]};
    w.links.set(key,item);
    const alive=()=>w===work&&w.links.get(key)===item;
    if(w.serving)item.limit=setTimeout(()=>retire(w,key),27000);
@@ -128,6 +152,10 @@
    conn.on('open',()=>{
      if(!alive()||item.active)return;
      item.active=true;clearTimeout(item.limit);
+     if(conn.dataChannel){
+        conn.dataChannel.bufferedAmountLowThreshold=lowWater;
+        conn.dataChannel.addEventListener('bufferedamountlow',()=>flush(w,key,item));
+     }
      if(!w.serving){clearTimeout(w.deadline);step(w,4)}
      emit(w,'open',{key});
    });
@@ -216,13 +244,11 @@
     if(m.eventName==='stop'){finish();return}
     if(m.eventName==='close'){retire(w,m.key,true);return}
     if(m.eventName!=='data')return;
-    try{
-       const c=w.links.get(m.key)?.conn;
-       if(!c?.open||c.dataChannel?.bufferedAmount>512000){retire(w,m.key);return}
-       const payload=Uint8Array.from(atob(m.body),v=>v.charCodeAt(0));
-       c.send(payload.buffer);
-    }catch{retire(w,m.key)}
-    finally{emit(w,'sent')}
+    const item=w.links.get(m.key);
+    if(!item?.active)return;
+    if(item.backlog.length>=12){retire(w,m.key);return}
+    item.backlog.push(m.body);
+    if(item.backlog.length===1)flush(w,m.key,item);
  });
  window.addEventListener('pagehide',finish);
 })();

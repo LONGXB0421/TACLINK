@@ -121,6 +121,9 @@ namespace Squad{
             using(var b=new Bitmap(shots.First(v=>v.Serial==81002).Photo)){
                 Check(b.Width==768&&b.Height==432,"dense image adapts to 768 x 432 under the same byte budget");Color c=b.GetPixel(384,216);Check(c.R>170&&c.G>155&&c.B<80,"host decoded golden marker");
             }
+            Check(panelDirty&&shots.Count==2&&shots.All(s=>!s.InPanel),"minimized owner kept native pictures without duplicate panel images");
+            WindowState=System.Windows.Forms.FormWindowState.Normal;
+            await WaitJS("feed.length===2&&feed.some(p=>p.self&&p.status==='已转发')&&feed.some(p=>!p.self&&p.type==='口令')","restore synchronizes both WebRTC photos and receipt");
             await JS("$('teamTab').click();$('tmEnable').click()");
             await Until(()=>mapOverlay.Count>0,"only coordinates received over WebRTC",18000);
             await JS("$('reportTab').click();$('undo').click()");
@@ -134,6 +137,7 @@ namespace Squad{
                 Check(b.Width==1152&&b.Height==648,"HD packet decoded at 1152 x 648");Color c=b.GetPixel(576,324);Check(c.G>170&&c.R<70&&c.B<80,"guest decoded green marker");
             }
             await Broadcast(81002,true);
+            await WaitJS("feed.length===2&&feed.some(p=>p.self&&p.status==='已转发')&&feed.some(p=>!p.self&&p.image.naturalWidth===1152)","guest panel retains the full HD image after sending");
             await JS("$('teamTab').click();$('tmEnable').click()");
             await WaitJS("squadUI.room().members.every(m=>m.enabled)","both agreed to location");
             var p=link;

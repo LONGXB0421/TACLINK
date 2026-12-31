@@ -98,8 +98,16 @@ namespace Squad {
         VoiceEvent Info(string kind,string word,string note){
             return new VoiceEvent(kind){Word=word,Note=note,Db=Db(peak),Ms=active*32,Level=options.Strictness};
         }
+        // A command starts near speech onset. Allow the 320 ms pre-roll and
+        // three 40 ms decoder frames for alignment without waiting for silence.
+        static bool AtStart(WordSpotter spotter){
+            return spotter.FirstTokenMs>=0&&spotter.FirstTokenMs<=Lead*1000/Rate+120;
+        }
         void Decide(string phrase){
             handled=true;
+            if(!AtStart(kws)){
+                send(Info("miss",phrase,"句中提及口令，请单独说出口令"));return;
+            }
             if(active*32>Math.Max(1250,phrase.Length*470+350)){
                 send(Info("miss",phrase,"口令前有连续谈话"));return;
             }
@@ -119,7 +127,7 @@ namespace Squad {
                 send(new VoiceEvent("step"){Step=examples.Count,Note="请单独说一句，控制在 4 秒内。"});return;
             }
             var data=new float[count+tail.Length];Array.Copy(utterance,data,count);
-            if(examples.Count<3&&kws.Accept(data,data.Length,true)!=options.Words[0]){
+            if(examples.Count<3&&(kws.Accept(data,data.Length,true)!=options.Words[0]||!AtStart(kws))){
                 Array.Clear(data,0,data.Length);
                 send(new VoiceEvent("step"){Step=examples.Count,Note="未听清第一条口令，请再说一次。"});return;
             }
@@ -132,7 +140,7 @@ namespace Squad {
             using(var probe=new WordSpotter(folder,options.Lines,level)){
                 for(int n=0;n<examples.Count;n++){
                     var data=examples[n];
-                    bool found=probe.Accept(data,data.Length,true)==options.Words[0];
+                    bool found=probe.Accept(data,data.Length,true)==options.Words[0]&&AtStart(probe);
                     probe.Reset();
                     if(n<3&&!found)return -1;
                     if(n>=3&&found)negative++;

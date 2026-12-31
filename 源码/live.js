@@ -202,7 +202,7 @@
    if(!live){visible('mainShot',false);return}
    const f=current();
    if(f&&!hidden){
-     if(lastImage!==f.id){lastImage=f.id;$('live').getContext('2d').drawImage(f.image,0,0)}
+     if(lastImage!==f.id){lastImage=f.id;$('live').getContext('2d').drawImage(f.image,0,0,viewW,viewH)}
      visible('mainShot',true);
      const old=performance.now()-f.stamp>=8000;
      $('mainShot').classList.toggle('old',old||paused);
@@ -218,8 +218,10 @@
    live=value;version++;starting=false;mic=false;voicePending=false;micIssue='';findingMic=false;
    visible('lastVoice',false);meter('micMeter',-90);
    if(value){findingMic=true;voicePending=$('voiceStart').checked}
-   const canvas=$('live');canvas.width=value?1152:viewW;canvas.height=value?648:viewH;
-   canvas.getContext('2d').setTransform(canvas.width/viewW,0,0,canvas.height/viewH,0,0);
+   for(const canvas of [$('live'),$('shotCanvas')]){
+     canvas.width=value?1152:viewW;canvas.height=value?648:viewH;
+     canvas.getContext('2d').setTransform(canvas.width/viewW,0,0,canvas.height/viewH,0,0);
+   }
    document.body.classList.toggle('inMatch',value);
    clearRoom();lastImage=-1;msg('');photo();
    if(!value){
@@ -237,7 +239,9 @@
    if(action==='panel'){send('minimize');return true}
    if(action==='incoming'||action==='speak'){msg('演练快捷键在对局模式下停用。');return true}
    if(action==='fire'){msg((target.general?'请切到已选窗口，再按 ':'请切回塔科夫，再按 ' )+nice(bindings.fire)+' 报点。当前没有截图。');return true}
-   if(['older','newer','latest','hide','undo'].includes(action)){send('board',{action});return action==='undo'}
+   if(['older','newer','latest','hide','undo'].includes(action)){
+     send('board',action==='hide'?{action,hidden:!hidden}:{action});return action==='undo'
+   }
    return false;
  };
  $('backToGame').addEventListener('click',e=>{
@@ -277,10 +281,38 @@
     preferred='';input.value='';micIssue='';$('voiceStart').checked=false;$('verifySpeaker').checked=false;
     $('voiceLead').value='0';$('aimFire').checked=true;$('imageDetail').value='1';setLevel(25);options();
  });
+ async function decodePhoto(jpeg){
+   const image=new Image();image.src='data:image/jpeg;base64,'+jpeg;
+   await image.decode();
+   if(!(image.width===768&&image.height===432||image.width===1152&&image.height===648))throw new Error('图片尺寸异常');
+   return image;
+ }
  function accept(m){
-   const currentVersion=version;
+   const currentVersion=version,received=performance.now();
    pending=pending.then(async()=>{
      if(!live||currentVersion!==version)return;
+     if(m.kind==='boardSelection'){
+       const target=feed.find(f=>f.report?.slot===m.slot&&f.report.id===m.id);
+       if(!target||chosen===target.id&&paused===m.pinned&&hidden===m.hidden)return;
+       chosen=target.id;paused=!!m.pinned;hidden=!!m.hidden;
+       unseen=m.unseen?Math.max(0,index()):0;
+       showFull(false);display();auto();return;
+     }
+     if(m.kind==='gallery'){
+       const restored=await Promise.all(m.items.map(async p=>{
+         const prior=feed.find(f=>f.report?.slot===p.slot&&f.report.id===p.id);
+         if(prior&&!p.jpeg)return {...prior,status:p.status,stamp:received-p.age};
+         if(!p.jpeg)return null;
+         const image=await decodePhoto(p.jpeg);
+         return {user:p.user,self:p.self,type:p.voice?'口令':'按键',stamp:received-p.age,id:++uid,image,
+           status:p.status,report:{slot:p.slot,id:p.id}};
+       }));
+       if(!live||currentVersion!==version)return;
+       feed=restored.filter(Boolean);
+       chosen=restored[m.selection]?.id??feed[0]?.id??null;
+       paused=!!m.pinned&&index()>0;unseen=m.unseen?Math.max(0,index()):0;
+       hidden=feed.length===0;showFull(false);display();auto();return;
+     }
      if(m.kind==='previewDone'){
        if(unseen&&!paused&&current()?.self&&!hidden)openAt(0);
        return;
@@ -303,10 +335,9 @@
        display();auto();return;
      }
      if(feed.some(f=>f.report?.slot===m.slot&&f.report.id===m.id))return;
-     const decoded=new Image();decoded.src='data:image/jpeg;base64,'+m.jpeg;
-     await decoded.decode();
-     if(!live||currentVersion!==version||!(decoded.width===768&&decoded.height===432||decoded.width===1152&&decoded.height===648))return;
-     addFrame({user:m.user,self:!!m.self,type:m.voice?'口令':'按键',at:performance.now()-m.age,report:{...m,decoded}});
+     const decoded=await decodePhoto(m.jpeg);
+     if(!live||currentVersion!==version)return;
+     addFrame({user:m.user,self:!!m.self,type:m.voice?'口令':'按键',at:received-m.age,report:{...m,decoded}});
    }).catch(()=>msg('有一张图片无法显示。',true));
  }
  let handout=null;
@@ -347,7 +378,7 @@
       update();break;
     case 'bootstrap':restore(m.preferences);listMics();update();break;
     case 'saved':saved($('voiceStart').checked?'已保存。下次开始报点时自动开启所选麦克风。':'已保存。开始报点时麦克风保持关闭。');keyInfo('已保存到本机。');break;
-    case 'picture':case 'retract':case 'pictureStatus':case 'previewDone':accept(m);break;
+    case 'boardSelection':case 'gallery':case 'picture':case 'retract':case 'pictureStatus':case 'previewDone':accept(m);break;
     case 'micList':showMics(m.choices||[]);break;
     case 'micStarting':voicePending=true;micIssue='';update();break;
     case 'micLost':
@@ -387,5 +418,5 @@
     case 'roster':case 'enabled':update();break;
    }
  });
- visible('liveControls',true);options();setInterval(()=>{if(live&&performance.now()-lastInfo>=500){lastInfo=performance.now();photo()}},500);
+ visible('liveControls',true);options();setInterval(()=>{if(live&&!document.hidden&&performance.now()-lastInfo>=500){lastInfo=performance.now();photo()}},500);
 })();

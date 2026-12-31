@@ -20,17 +20,33 @@ namespace Squad {
         SpeechTrigger listener;
         volatile bool reporting;
         volatile int reportGeneration;
-        bool pinned,unseen,boardHidden=true,holding,matesKey,refresh;
+        bool pinned,unseen,boardHidden=true,holding,matesKey,refresh,panelDirty;
         int selection,serial=Net.Random(2)[0]*10000,captureBusy,positionKey;
-        long visibleUntil,lastTrigger=-1200,lastRedraw,checkedAt=-1000;
+        long visibleUntil,lastTrigger=-1200,lastRedraw,checkedAt=-1000,displayedStamp=-1;
         long previewUntil,checkReceiptsAt;
         IntPtr checkedWindow,activeWindow;
         void InitializeLive(){
             watchKeys.Tick+=(s,e)=>CheckGame();
+            Resize+=(s,e)=>SyncPanel();
             FormClosed+=(s,e)=>{
                 watchKeys.Dispose();
                 if(display!=null)display.Dispose();if(nearby!=null)nearby.Dispose();
             };
+        }
+        // While minimized, only the native game overlay needs pictures. On restore
+        // send the current history once, omitting images already held by the panel.
+        bool DeferPanel(){
+            if(WindowState==FormWindowState.Minimized)panelDirty=true;
+            return panelDirty;
+        }
+        void SyncPanel(){
+            if(!panelDirty||!reporting||ending||web==null||WindowState==FormWindowState.Minimized)return;
+            long now=liveTime.ElapsedMilliseconds;
+            panelDirty=false;
+            Publish(new{kind="gallery",selection,pinned,unseen,
+                items=shots.Select(s=>new{slot=s.Slot,id=s.Serial,self=s.Self,user=s.Author,voice=s.Voice,
+                    status=s.Status,age=Math.Max(0,now-s.At),jpeg=s.InPanel?null:s.Jpeg()}).ToArray()});
+            foreach(var s in shots)s.InPanel=true;
         }
         void PollMode(){
             bool active=!ending&&(localTrial||link!=null&&link.Connected&&(reporting||allow));
@@ -67,7 +83,7 @@ namespace Squad {
                 Task.Run(()=>{if(!reporting)FrameGrab.Release();});
                 if(display!=null)display.Hide();
                 foreach(var shot in shots)shot.Dispose();shots.Clear();
-                boardHidden=true;holding=false;pinned=false;unseen=false;selection=0;previewUntil=0;
+                panelDirty=false;boardHidden=true;holding=false;pinned=false;unseen=false;selection=0;previewUntil=0;
             }
             if(link!=null&&link.Connected)link.SetReporting(turnOn);
             PollMode();
@@ -90,6 +106,9 @@ namespace Squad {
             long time=liveTime.ElapsedMilliseconds;
             if(time-lastTrigger<(fromSpeech?1000:300)||Interlocked.Exchange(ref captureBusy,1)!=0)return false;
             lastTrigger=time;
+            // Stop any speculative voice pre-roll so a manual report gets the
+            // capture device as soon as the in-progress wait can be cancelled.
+            if(!fromSpeech&&voiceLead>0)EndLead();
             bool detail=style.Detail&&(trial||client.Detail);
             var pre=fromSpeech?TakeLead(time,handle,detail):null;
             if(pre!=null)time=pre.At;
@@ -130,38 +149,42 @@ namespace Squad {
             Func<bool> current=()=>!ending&&reporting&&version==reportGeneration&&client.Reporting;
             if(binding!=-1&&binding!=sourceVersion)return;
             if(!current())return;
-            int n=ReportPacket.Number(packet);
+            int n=ReportPacket.Number(packet),cancelled=0;
             Post(()=>{
                 if(!current()||client!=link)return;
-                ShowPicture(packet,client.Id,true,started);
+                ShowPicture(packet,client.Id,true,started,()=>Interlocked.Exchange(ref cancelled,1));
             });
             BeforeWriteForTests();
             if(!current())return;
             if(binding!=-1&&binding!=sourceVersion){
                 Post(()=>{if(current()&&client==link)RemovePicture(client.Id,n);});return;
             }
-            bool written=client.Report(packet);
-            Post(()=>{
+            client.Report(packet,written=>Post(()=>{
                 if(!current()||client!=link)return;
                 var shot=shots.FirstOrDefault(x=>x.Slot==client.Id&&x.Serial==n);
                 if(shot==null)return;
-                shot.AwaitingWrite=false;
-                if(!written){ConfirmSelf(n,-1);return;}
+                shot.AwaitingWrite=false;shot.CancelPending=null;
+                if(!written){
+                    if(shot.RecallRequested||binding!=-1&&binding!=sourceVersion)RemovePicture(client.Id,n);
+                    else ConfirmSelf(n,-1);
+                    return;
+                }
                 if(shot.RecallRequested)Recall(shot);
-            });
+            }),()=>Volatile.Read(ref cancelled)==0&&current()&&(binding==-1||binding==sourceVersion));
         }
         void Receipt(BoardShot shot,string label){
             if(shot.Status==label)return;
             shot.Status=label;refresh=true;
-            Publish(new{kind="pictureStatus",slot=shot.Slot,id=shot.Serial,status=label});
+            if(!DeferPanel())Publish(new{kind="pictureStatus",slot=shot.Slot,id=shot.Serial,status=label});
         }
-        void ConfirmSelf(int number,int forwarded){
+        void ConfirmSelf(int number,int forwarded,bool partial=false){
             if(!reporting||link==null)return;
             var shot=shots.FirstOrDefault(x=>x.Slot==link.Id&&x.Serial==number);
-            if(shot==null||shot.Status!="发送中"&&shot.Status!="未确认")return;
+            if(shot==null||shot.Status!="发送中"&&shot.Status!="未确认"&&!(shot.Status=="已转发"&&!partial&&forwarded>0))return;
             string label=forwarded==-2?"房间已收":forwarded<0?"未转发":forwarded==0?"仅自己":"已转发";
             Receipt(shot,label);
             if(shots.FirstOrDefault(s=>s.Slot==link.Id)!=shot)return;
+            if(partial){LiveNotice("房间已向至少一名队友转发报点。",false);return;}
             string note=forwarded==-2?"房间已确认报点":forwarded<0?"本次报点未转发，请重新报点。":
                 forwarded==0?"仅自己可见。当前没有其他成员开始报点。":"房间已向 "+forwarded+" 名队友转发报点。";
             if(forwarded!=-1)note+="  "+Math.Ceiling(shot.Bytes/1024.0)+" KB · "+shot.Photo.Width+" × "+shot.Photo.Height+" · "+(shot.Voice?"取图至预览 ":"取图和压缩 ")+shot.ProcessingMs+" ms";
@@ -169,7 +192,11 @@ namespace Squad {
         }
         void Recall(BoardShot shot){
             if(localTrial){RemovePicture(shot.Slot,shot.Serial);return;}
-            if(shot.AwaitingWrite){shot.RecallRequested=true;return;}
+            if(shot.AwaitingWrite){
+                shot.RecallRequested=true;
+                if(shot.CancelPending!=null)shot.CancelPending();
+                return;
+            }
             if(shot.Status=="未转发"){RemovePicture(shot.Slot,shot.Serial);return;}
             if(link!=null&&reporting)link.Report(ReportPacket.Undo(shot.Serial));
         }
@@ -191,16 +218,16 @@ namespace Squad {
             }else if(index<selection)selection--;
             if(selection==0){pinned=false;unseen=false;}
             refresh=true;
-            Publish(new{kind="retract",slot=who,id=id});
+            if(!DeferPanel())Publish(new{kind="retract",slot=who,id=id});
         }
-        void ShowPicture(byte[] packet,int who,bool self,long started){
+        void ShowPicture(byte[] packet,int who,bool self,long started,Action cancel=null){
             int id=ReportPacket.Number(packet);
             if(shots.Any(s=>s.Slot==who&&s.Serial==id))return;
             try{
                 long now=liveTime.ElapsedMilliseconds;
-                var shot=new BoardShot(packet,self?"我":mapOverlay.Name(who),now,who){At=started};
+                var shot=new BoardShot(packet,self?"我":mapOverlay.Name(who),now,who){At=started,Self=self};
                 if(self){
-                    shot.Status=localTrial?"本机试报":"发送中";shot.AwaitingWrite=!localTrial;shot.ConfirmBy=now+2200;
+                    shot.Status=localTrial?"本机试报":"发送中";shot.AwaitingWrite=!localTrial;shot.CancelPending=cancel;shot.ConfirmBy=now+2200;
                     LiveNotice(localTrial?"本机试报已显示，未连接房间或上传。":"正在发送这张报点图…",false);
                     // A simultaneous teammate report can follow after this brief preview.
                     // This never delays sending, and manual navigation cancels the hold.
@@ -218,9 +245,11 @@ namespace Squad {
                     shots[drop].Dispose();shots.RemoveAt(drop);if(selection>drop)selection--;
                 }
                 refresh=true;
+                if(DeferPanel())return;
+                shot.InPanel=true;
                 Publish(new{kind="picture",slot=who,id=id,self=self,user=shot.Author,voice=shot.Voice,
                     status=shot.Status,holdOwn=waitForSelf,age=Math.Max(0,now-shot.At),
-                    jpeg=Convert.ToBase64String(packet,ReportPacket.Prefix,packet.Length-ReportPacket.Prefix)});
+                    jpeg=shot.Jpeg()});
             }catch{LiveNotice(self?"无法显示自己的报点，请检查房间状态。":"收到的图像无法显示，已跳过",true);}
         }
         void AdvanceReports(long now){
@@ -240,12 +269,26 @@ namespace Squad {
                 if(!pinned&&unseen&&shots.Count>0){
                     selection=0;boardHidden=false;unseen=false;refresh=true;
                     ShowForInterval();
-                    Publish(new{kind="previewDone"});
+                    if(!DeferPanel())Publish(new{kind="previewDone"});
                 }
             }
         }
         void ShowForInterval(){
             visibleUntil=style.Duration==0?long.MaxValue:liveTime.ElapsedMilliseconds+style.Duration*1000;
+        }
+        void SelectPicture(int slot,int id){
+            if(!reporting)return;
+            int index=shots.FindIndex(s=>s.Slot==slot&&s.Serial==id);
+            if(index<0)return;
+            selection=index;pinned=index>0;previewUntil=0;boardHidden=false;
+            if(!pinned)unseen=false;
+            SelectionChanged();
+        }
+        void SelectionChanged(){
+            ShowForInterval();refresh=true;
+            if(DeferPanel())return;
+            var s=shots[selection];
+            Publish(new{kind="boardSelection",slot=s.Slot,id=s.Serial,hidden=boardHidden,pinned,unseen});
         }
         public void ControlBoard(string action){
             if(!reporting||link==null&&!localTrial)return;
@@ -257,7 +300,9 @@ namespace Squad {
             }
             if(shots.Count==0)return;
             previewUntil=0;
-            if(action=="hide"){boardHidden=!boardHidden;unseen=false;}
+            if(action=="hide"||action=="hidePanel"||action=="showPanel"){
+                boardHidden=action=="hide"?!boardHidden:action=="hidePanel";unseen=false;
+            }
             else{
                 if(action=="older")selection=Math.Min(shots.Count-1,selection+1);
                 else if(action=="newer")selection=Math.Max(0,selection-1);
@@ -265,7 +310,7 @@ namespace Squad {
                 else return;
                 boardHidden=false;pinned=selection!=0;if(!pinned)unseen=false;
             }
-            ShowForInterval();refresh=true;
+            SelectionChanged();
         }
         bool ShowingReport{
             get{return reporting&&selection>=0&&selection<shots.Count&&(!boardHidden||holding);}
@@ -306,7 +351,8 @@ namespace Squad {
             bool peek=reporting&&buttons.Contains("peek")&&!mod;
             if(holding&&!peek&&unseen&&!pinned&&previewUntil==0){selection=0;boardHidden=false;unseen=false;ShowForInterval();refresh=true;}
             holding=peek;matesKey=allow&&buttons.Contains("mates")&&!mod;
-            if(now-lastRedraw>=350){refresh=true;lastRedraw=now;mapOverlay.Expire(now);}
+            bool tickTeam=mapOverlay.Count>0&&now-lastRedraw>=350;
+            if(tickTeam){lastRedraw=now;mapOverlay.Expire(now);}
             if(!holding&&!pinned&&now>=visibleUntil)boardHidden=true;
             bool draw=ShowingReport;
             bool drawTeam=matesKey&&mapOverlay.Count>0;
@@ -317,7 +363,9 @@ namespace Squad {
                     display=new GameOverlay();
                     display.Painter=PaintReport;
                 }
-                display.Present(style.Destination(area,holding),style.Opacity/100d,refresh);
+                long stamp=shots[selection].PaintStamp(now,style,holding);
+                display.Present(style.Destination(area,holding),style.Opacity/100d,refresh||stamp!=displayedStamp);
+                displayedStamp=stamp;
             }else if(display!=null&&display.Visible)display.Hide();
             if(drawTeam){
                 if(nearby==null){
@@ -328,7 +376,7 @@ namespace Squad {
                 int size=Math.Min(area.Height-20,(style.MiniMap?w*2/3:0)+mapOverlay.Count*24+6);
                 bool left=style.Corner=="free"?style.OffsetX<5000:style.Corner.EndsWith("l");
                 int x=left?area.Right-w-16:area.Left+16;
-                nearby.Present(new Rectangle(x,area.Top+14,w,size),.91,refresh);
+                nearby.Present(new Rectangle(x,area.Top+14,w,size),.91,refresh||tickTeam);
             }else if(nearby!=null&&nearby.Visible)nearby.Hide();
             refresh=false;
         }

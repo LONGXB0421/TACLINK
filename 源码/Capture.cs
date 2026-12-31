@@ -32,11 +32,12 @@ namespace Squad {
             try{
                 IntPtr handle=GetForegroundWindow();uint pid;
                 if(handle==IntPtr.Zero||IsIconic(handle)||GetWindowThreadProcessId(handle,out pid)==0)return false;
-                using(var p=Process.GetProcessById((int)pid))if(!String.Equals(p.ProcessName,"EscapeFromTarkov",StringComparison.OrdinalIgnoreCase))return false;
+                if(!WindowIdentity.IsGame(pid))return false;
                 foreach(int k in new int[]{0x10,0x11,0x12,0x5b,0x5c,virtualKey}){
                     if((GetAsyncKeyState(k)&0x8000)!=0){why="按键占用，等松开后继续";return false;}
                 }
-                return GetForegroundWindow()==handle;
+                uint after;
+                return GetForegroundWindow()==handle&&GetWindowThreadProcessId(handle,out after)!=0&&after==pid;
             }catch{return false;}
         }
         public bool Press(){

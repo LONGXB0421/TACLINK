@@ -109,7 +109,7 @@ namespace Squad {
                 switch(op){
                     case "ready":{
                         var prefs=Preferences.Load();
-                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.1",folder=directory,preferences=prefs});
+                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.2",folder=directory,preferences=prefs});
                         DescribeTarget("");PreparedWords.Prepare(prefs,listener!=null);break;
                     }
                     case "guide":Publish(new{kind="guide",usage=Data.Resource("QuickGuide"),licenses=Bundle.Notices()});break;
@@ -140,7 +140,11 @@ namespace Squad {
                     case "speech":SetSpeech(msg);break;
                     case "appearance":ReadOptions(msg);break;
                     case "save":Preferences.Save(msg);Publish(new{kind="saved"});PreparedWords.Prepare(msg,listener!=null);break;
-                    case "board":ControlBoard(msg.Str("action"));break;
+                    case "board":
+                        if(msg.Str("action")=="select")SelectPicture(msg.Num("slot"),msg.Num("id"));
+                        else if(msg.Str("action")=="hide"&&msg.ContainsKey("hidden"))ControlBoard(msg.Flag("hidden")?"hidePanel":"showPanel");
+                        else ControlBoard(msg.Str("action"));
+                        break;
                     case "cancelJoin":if(joining){Disconnect();Publish(new{kind="disconnected"});}break;
                     case "leave": Disconnect();Publish(new{kind="disconnected"});break;
                     case "backupRoutes":case "backupStart":case "backupStop":case "backupCopy":{
@@ -228,6 +232,10 @@ namespace Squad {
                     Post(()=>{
                         if(g!=generation){p.Dispose();if(host!=null)host.Dispose();return;}
                         joining=false;link=p;server=host;
+                        p.OnFirstForward=number=>{
+                            int activeReport=reportGeneration;
+                            Post(()=>{if(g==generation&&reportGeneration==activeReport&&p==link&&reporting)ConfirmSelf(number,1,true);});
+                        };
                         p.OnReceipt=(number,count)=>{
                             int activeReport=reportGeneration;
                             Post(()=>{if(g==generation&&reportGeneration==activeReport&&p==link&&reporting)ConfirmSelf(number,count);});

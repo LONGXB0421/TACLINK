@@ -26,7 +26,7 @@ $flags+=@("/win32manifest:$src\应用清单.manifest","/resource:$lib\Microsoft.
 foreach($license in @('语音组件许可','ONNXRUNTIME-LICENSE','ONNXRUNTIME-NOTICES','PYPINYIN-LICENSE','SHERPA-LICENSE','SILERO-LICENSE')){
     $flags+="/resource:$lib\$license.txt,$license"
 }
-$files=@("$src\AssemblyInfo.cs","$src\Bundle.cs","$src\Application.cs","$src\WindowSource.cs","$src\Position.cs","$src\Room.cs","$src\Peer.cs","$src\RtcNetwork.cs","$src\FileSafety.cs","$src\Capture.cs","$src\Live.cs","$src\Overlay.cs","$src\ReportPacket.cs","$src\FrameGrab.cs","$src\SpeechTrigger.cs","$src\Microphones.cs","$src\Preferences.cs")
+$files=@("$src\AssemblyInfo.cs","$src\Bundle.cs","$src\Application.cs","$src\WindowSource.cs","$src\WindowIdentity.cs","$src\Position.cs","$src\Room.cs","$src\Outbox.cs","$src\Peer.cs","$src\RtcNetwork.cs","$src\FileSafety.cs","$src\Capture.cs","$src\Live.cs","$src\Overlay.cs","$src\ReportPacket.cs","$src\FrameGrab.cs","$src\SpeechTrigger.cs","$src\Microphones.cs","$src\Preferences.cs")
 foreach($part in @('AimClick','VoiceNative','VoiceModel','VoiceAssets','VoiceEngine','VoiceSession','VoiceLead')){
     $files+="$src\$part.cs"
 }

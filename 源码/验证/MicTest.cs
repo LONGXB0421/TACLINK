@@ -65,6 +65,8 @@ namespace Squad{
                     Check(hits.Count==0,"独立白噪声不报点");
                 }
             }
+            CommandContext(synth,a.Key,false);
+            CommandContext(synth,a.Key,true);
             ChatInNoise(synth,a.Key);
             float[] created=null;int best=0;
             using(var engine=new VoiceEngine(Config(a.Key,"红框标记",true,false),ev=>{
@@ -93,6 +95,39 @@ namespace Squad{
         bool invalid=false;
         try{Config(a.Key,"one,@#bad",false,false);}catch(InvalidOperationException){invalid=true;}
         Check(invalid,"在调用原生模型之前拦截无效口令");
+    }
+    static void CommandContext(SpeechSynthesizer synth,string key,bool extra){
+        int errors=0,total=0,hits=0,positives=0;
+        var prefixes=extra?new[]{"","队长说","我没让你","刚才谁在","现在无需","暂时先不","千万别","我说的是","这次不必","我听到有人喊","不要再",""}:
+            new[]{"","别","不要","不用","不需要","不许","先别","暂时不要","禁止","取消","不能","没说","可别","不想","别再","不是","他说","请别","你怎么",""};
+        var words=extra?new[]{"标注位置","敌情通报","发张截图","目标确认","紧急标记","看我这边"}:
+            new[]{"红框标记","报点，看这里","火力标记","指示目标"};
+        var rates=extra?new[]{-2,1,4}:new[]{0,3};
+        foreach(string setting in words){
+            var detected=new System.Collections.Generic.List<string>();
+            var o=Config(key,setting,false,false);
+            using(var engine=new VoiceEngine(o,ev=>{if(ev.Kind=="hit")detected.Add(ev.Word);})){
+                foreach(string word in o.Words)foreach(int speed in rates){
+                    synth.Rate=speed;
+                    // Repeat the standalone command after the negatives to detect a
+                    // decoder stuck in a previous, intentionally rejected segment.
+                    foreach(string prefix in prefixes){
+                        detected.Clear();Feed(engine,Speak(synth,prefix+word));
+                        if(prefix.Length==0){
+                            positives++;
+                            if(detected.Count==1&&detected[0]==word)hits++;
+                        }else{
+                            total++;
+                            if(detected.Count!=0){errors++;Console.WriteLine("Unexpected command "+prefix+word+" rate "+speed);}
+                        }
+                    }
+                }
+            }
+        }
+        synth.Rate=0;
+        Console.WriteLine("METRIC command_context_false="+errors+"/"+total+" standalone_hits="+hits+"/"+positives);
+        Check(errors==0&&total==180,"中文否定、转述和问句中的口令不会误触发"+(extra?"第二组":"第一组")+"合成测试");
+        Check(hits==positives&&positives==(extra?36:20),"每组语句前后的独立口令均可触发 "+hits+"/"+positives);
     }
     // Additional utterances held apart from the common-call tests. Fixed noise seed,
     // target SNR relative to full-utterance RMS including the TTS pauses.

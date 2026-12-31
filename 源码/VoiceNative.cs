@@ -109,11 +109,29 @@ namespace Squad {
                 return Check(SherpaOnnxCreateSpeakerEmbeddingExtractor(ref cfg));
             }
         }
-        internal static string Read(IntPtr p,IntPtr stream){
+        // Matches SherpaOnnxKeywordResult in the pinned 1.12.40 C API. Copy the
+        // first token's offset before freeing the result, never retain native data.
+        [StructLayout(LayoutKind.Sequential)]
+        struct KeywordResult {
+            public IntPtr Keyword,Tokens,TokenArray;
+            public int Count;
+            public IntPtr Timestamps;
+            public float Start;
+            public IntPtr Json;
+        }
+        internal static string Read(IntPtr p,IntPtr stream,out int offsetMs){
+            offsetMs=-1;
             IntPtr result=Check(SherpaOnnxGetKeywordResult(p,stream));
             try{
                 IntPtr str=Marshal.ReadIntPtr(result);
                 if(str==IntPtr.Zero||Marshal.ReadByte(str)==0)return "";
+                var hit=(KeywordResult)Marshal.PtrToStructure(result,typeof(KeywordResult));
+                if(hit.Count>0&&hit.Timestamps!=IntPtr.Zero){
+                    var first=new float[1];
+                    Marshal.Copy(hit.Timestamps,first,0,1);
+                    double seconds=hit.Start+first[0];
+                    if(seconds>=0&&seconds<=15)offsetMs=(int)Math.Round(seconds*1000);
+                }
                 int n=0;while(n<120&&Marshal.ReadByte(str,n)!=0)n++;
                 var bytes=new byte[n];Marshal.Copy(str,bytes,0,n);return Encoding.UTF8.GetString(bytes);
             }finally{SherpaOnnxDestroyKeywordResult(result);}

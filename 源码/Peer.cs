@@ -27,6 +27,7 @@ namespace Squad {
         public bool Detail{get{return detail&&!closed;}}
         public Action<byte[]> OnReport;
         public Action<int,int> OnReceipt;
+        public Action<int> OnFirstForward;
         public bool Reporting{get{return reports&&!closed;}}
         public int Map{get{return map;}}public int Epoch{get{return epoch;}}public int Id{get{return id;}}
         public bool Connected{get{return !closed;}}
@@ -84,6 +85,11 @@ namespace Squad {
                     }else if(b[0]==0x7b){
                         var obj=Data.Parse(Encoding.UTF8.GetString(b));string kind=obj.Str("kind");
                         if(kind=="pong")continue;
+                        if(kind=="reportFirst"){
+                            var first=OnFirstForward;
+                            if(reports&&first!=null&&obj.Num("id")>0)first(obj.Num("id"));
+                            continue;
+                        }
                         if(kind=="reportAck"){
                             int number=obj.Num("id"),count=obj.Num("count",-2);
                             var receipt=OnReceipt;
@@ -105,24 +111,27 @@ namespace Squad {
         }
         public void Send(object command){
             if(closed)return;
-            if(!pipe.TrySend(command))Dispose();
+            pipe.Send(command);
         }
         public void SetReporting(bool on){
             if(closed)return;
-            reports=on;Send(new{op="reports",value=on,localPreview=on&&OnReceipt!=null});
+            reports=on;if(!on)pipe.Out.Discard(0x52);
+            Send(new{op="reports",value=on,localPreview=on&&OnReceipt!=null,firstForward=on&&OnFirstForward!=null});
         }
-        public bool Report(byte[] packet){
-            if(!Reporting||!ReportPacket.Valid(packet)||packet[1]!=0)return false;
-            try{pipe.Write(packet);return true;}catch{Dispose();return false;}
+        public bool Report(byte[] packet,Action<bool> done=null,Func<bool> current=null){
+            if(!Reporting||!ReportPacket.Valid(packet)||packet[1]!=0){
+                if(done!=null)done(false);return false;
+            }
+            return pipe.Out.Add(packet,done,()=>Reporting&&(current==null||current()));
         }
         public void SetEnabled(bool on){
             if(closed)return;
             enabled=on;
-            if(!on){lock(sync){accepted=false;ack.Set();}}
+            if(!on){pipe.Out.Discard(0x50);lock(sync){accepted=false;ack.Set();}}
             Send(new{op="enable",value=on});
         }
         public void Withdraw(){
-            if(!closed)Send(new{op="clear"});
+            if(!closed){pipe.Out.Discard(0x50);Send(new{op="clear"});}
         }
         public bool Offer(Fix point,int assignedMap,int round,int elapsed,bool direction,Func<bool> current){
             lock(sending){
@@ -132,7 +141,10 @@ namespace Squad {
                 lock(sync){ack.Reset();accepted=false;awaited=seq;awaitingRound=round;}
                 try{
                     if(!Enabled||!current())return false;
-                    pipe.Write(packet);
+                    if(!pipe.Out.Add(packet,null,()=>{
+                        lock(sync){if(awaited!=seq)return false;}
+                        return Enabled&&current()&&map==assignedMap&&epoch==round;
+                    }))return false;
                     if(!ack.WaitOne(2300))return false;
                     lock(sync){
                         if(!accepted||closed||!enabled||map!=assignedMap||epoch!=round)return false;

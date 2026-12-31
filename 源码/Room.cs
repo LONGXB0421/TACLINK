@@ -77,14 +77,14 @@ namespace Squad {
         readonly TcpClient socket;
         readonly SslStream tls;
         readonly Stream transport;
-        readonly object sync=new object();
-        volatile bool closed;
+        public Outbox Out{get;private set;}
+        int closed;
         public int Slot;
         public bool Enabled;
         public bool Reports,Detail;
-        public bool LocalPreview;
+        public bool LocalPreview,FirstForward;
         public long LastReport=-500;
-        public int Published;
+        public readonly List<int> Published=new List<int>(20);
         public string Nick;
         public long LastPoint;
         public long LastCmd;
@@ -101,19 +101,27 @@ namespace Squad {
         }
         public void ServerHello(X509Certificate2 cert){tls.AuthenticateAsServer(cert,false,SslProtocols.Tls12,false);}
         public void ClientHello(){tls.AuthenticateAsClient("SquadLocal",null,SslProtocols.Tls12,false);}
-        public void Ready(){transport.ReadTimeout=75000;}
-        public void Write(byte[] bytes){
+        public void Ready(){transport.ReadTimeout=75000;Out=new Outbox(this);}
+        // Only the handshake uses this directly. Once ready, Out is the sole writer.
+        internal bool WriteFrame(byte[] bytes,long queued){
             int n=bytes.Length;if(n<1||n>ReportPacket.Max)throw new InvalidDataException();
             var frame=new byte[n+2];frame[0]=(byte)n;frame[1]=(byte)(n>>8);
             Buffer.BlockCopy(bytes,0,frame,2,n);
-            lock(sync){
-                if(closed)throw new IOException("连接已关闭");
-                tls.Write(frame,0,frame.Length);
+            // Stamp our own copy only. The original payload is shared by all recipients.
+            int offset=bytes[0]==0x52?6:bytes[0]==0x50?10:0;
+            if(queued!=0&&offset!=0){
+                long waited=(Stopwatch.GetTimestamp()-queued)*1000/Stopwatch.Frequency;
+                long age=bytes[offset]+(bytes[offset+1]<<8)+waited;
+                if(age>(offset==6?2500:6000))return false;
+                frame[offset+2]=(byte)age;frame[offset+3]=(byte)(age>>8);
             }
+            if(Volatile.Read(ref closed)!=0)throw new IOException("连接已关闭");
+            tls.Write(frame,0,frame.Length);return true;
         }
-        public void Send(object obj){Write(Encoding.UTF8.GetBytes(Data.Json(obj)));}
-        public bool TrySend(object obj){
-            try{Send(obj);return true;}catch{Dispose();return false;}
+        public void Send(object obj){
+            byte[] bytes=Encoding.UTF8.GetBytes(Data.Json(obj));
+            if(Out==null)WriteFrame(bytes,0);
+            else Out.Add(bytes);
         }
         public byte[] Read(int max=ReportPacket.Max){
             int l=tls.ReadByte(),h=tls.ReadByte();
@@ -126,7 +134,8 @@ namespace Squad {
         }
         public Dictionary<string,object> ReadJson(int max=1024){return Data.Parse(Encoding.UTF8.GetString(Read(max)));}
         public void Dispose(){
-            if(closed)return;closed=true;
+            if(Interlocked.Exchange(ref closed,1)!=0)return;
+            if(Out!=null)Out.Stop();
             try{transport.Close();}catch{}try{tls.Dispose();}catch{}
             if(socket!=null)try{socket.Close();}catch{}
         }
@@ -237,8 +246,18 @@ namespace Squad {
             return new{kind="roster",room=title,slot=client.Slot,map=map,epoch=epoch,locked=locked,detail=users.All(u=>u.Detail),
                 members=users.Select(u=>new{id=u.Slot,name=u.Nick,enabled=u.Enabled,reports=u.Reports}).ToArray()};
         }
-        void Roster(){foreach(var c in users)c.TrySend(State(c));}
-        void ClearPoint(int id){foreach(var c in users)if(c.Enabled)c.TrySend(new{kind="withdraw",id=id});}
+        void Roster(){foreach(var c in users)c.Send(State(c));}
+        void CancelReports(Link member){
+            member.Published.Clear();
+            foreach(var connection in users)
+                connection.Out.Discard(0x52,connection==member?-1:member.Slot);
+        }
+        void ClearPoint(int id){
+            foreach(var c in users)if(c.Enabled){
+                c.Out.Discard(0x50,id);
+                c.Send(new{kind="withdraw",id=id});
+            }
+        }
         void Serve(TcpClient sock,Stream channel=null,TcpListener via=null){
             Link c=null;bool added=false;
             try{
@@ -248,17 +267,20 @@ namespace Squad {
                 string who=Data.Limit(first.Str("nickname"),10);
                 bool host=first.Str("admin")==admin;
                 bool verified=host||MatchPass(first.Str("password"));
+                string rejection=null;
                 lock(gate){
                     if(closed||via!=null&&!Accepting(via))return;
-                    if(!verified||!host&&locked){c.TrySend(new{kind="error",message="密码不正确或房间已锁定"});return;}
-                    if(users.Count>=5||!host&&!users.Any(u=>u.Slot==1)){c.TrySend(new{kind="error",message="房间已满或已关闭"});return;}
-                    if(users.Any(u=>u.Nick==who||host&&u.Slot==1)){
-                        c.TrySend(new{kind="error",message="该昵称已被使用"});return;
+                    if(!verified||!host&&locked)rejection="密码不正确或房间已锁定";
+                    else if(users.Count>=5||!host&&!users.Any(u=>u.Slot==1))rejection="房间已满或已关闭";
+                    else if(users.Any(u=>u.Nick==who||host&&u.Slot==1))rejection="该昵称已被使用";
+                    else{
+                        c.Slot=host?1:Enumerable.Range(2,4).First(s=>users.All(u=>u.Slot!=s));
+                        c.Nick=who;c.Detail=first.Flag("detail");c.Ready();
+                        users.Add(c);added=true;Interlocked.Decrement(ref waiting);
+                        Roster();
                     }
-                    c.Slot=host?1:Enumerable.Range(2,4).First(s=>users.All(u=>u.Slot!=s));
-                    c.Nick=who;c.Detail=first.Flag("detail");users.Add(c);added=true;Interlocked.Decrement(ref waiting);
-                    c.Ready();Roster();
                 }
+                if(rejection!=null){c.Send(new{kind="error",message=rejection});return;}
                 while(!closed){
                     var buf=c.Read();
                     lock(gate){
@@ -274,71 +296,81 @@ namespace Squad {
                 if(c!=null)c.Dispose();else if(sock!=null)sock.Close();else channel.Dispose();
                 if(added)lock(gate){
                     if(users.Remove(c)&&!closed){
-                        if(c.Slot==1){foreach(var u in users)u.Dispose();}
-                        else{ClearPoint(c.Slot);Roster();}
+                        if(c.Slot==1){foreach(var u in users)u.Out.Stop();}
+                        else{CancelReports(c);ClearPoint(c.Slot);Roster();}
                     }
                 }
             }
         }
         void ProcessPoint(Link c,byte[] buf){
-            if(!c.Enabled||!Fix.Valid(buf,map,epoch)||buf[1]!=0){c.TrySend(new{kind="rejected",message="位置共享未启用、地图不符或坐标无效"});return;}
+            if(!c.Enabled||!Fix.Valid(buf,map,epoch)||buf[1]!=0){c.Send(new{kind="rejected",message="位置共享未启用、地图不符或坐标无效"});return;}
             int seq=Fix.Sequence(buf);
             if(seq==c.LastSeq||c.LastPoint>0&&clock.ElapsedMilliseconds-c.LastPoint<500){
-                c.TrySend(new{kind="rejected",message="重复或过密的上传"});return;
+                c.Send(new{kind="rejected",message="重复或过密的上传"});return;
             }
             c.LastSeq=seq;c.LastPoint=clock.ElapsedMilliseconds;
             buf[1]=(byte)c.Slot;
             // This packet only contains the location. A report is a separate opt-in channel.
-            foreach(var u in users){
-                if(u!=c&&u.Enabled){try{u.Write(buf);}catch{u.Dispose();}}
-            }
-            c.Write(new byte[]{0x41,(byte)seq,(byte)(seq>>8),(byte)epoch});
+            foreach(var u in users)if(u!=c&&u.Enabled)u.Out.Add(buf);
+            c.Out.Add(new byte[]{0x41,(byte)seq,(byte)(seq>>8),(byte)epoch});
         }
         void Report(Link source,byte[] packet){
             if(!source.Reports||!ReportPacket.Valid(packet)||packet[1]!=0)return;
+            int id=ReportPacket.Number(packet);
             if(packet[0]==0x52){
                 long now=clock.ElapsedMilliseconds;
-                if(now-source.LastReport<240||ReportPacket.Number(packet)==source.Published){
-                    if(source.LocalPreview)source.TrySend(new{kind="reportAck",id=ReportPacket.Number(packet),count=-1});
+                if(now-source.LastReport<240||source.Published.Contains(id)){
+                    if(source.LocalPreview)source.Send(new{kind="reportAck",id=id,count=-1});
                     return;
                 }
-                source.LastReport=now;source.Published=ReportPacket.Number(packet);
-            }else{
-                if(source.Published!=ReportPacket.Number(packet))return;
-                source.Published=0;
-            }
+                source.LastReport=now;
+                // Track only IDs this member actually posted. Undoing the latest
+                // still leaves earlier local history eligible for another undo.
+                if(source.Published.Count==20)source.Published.RemoveAt(0);
+                source.Published.Add(id);
+            }else if(!source.Published.Remove(id))return;
             packet[1]=(byte)source.Slot;
             // A sender that already has the encoded image only needs a small receipt.
             // A previous client still expects the JPEG. Undo always reaches both sides.
             bool receipt=source.LocalPreview&&packet[0]==0x52;
-            int written=0;
-            foreach(var u in users){
-                if(u==source||!u.Reports)continue;
-                try{u.Write(packet);written++;}catch{u.Dispose();}
+            int remaining=users.Count(u=>u!=source&&u.Reports),written=0;
+            Action<bool> done=null;
+            if(receipt){
+                if(remaining==0){source.Send(new{kind="reportAck",id=id,count=0});return;}
+                // Queueing alone never proves forwarding. Count completed writes only.
+                bool notifyFirst=remaining>1&&source.FirstForward;
+                done=ok=>{
+                    if(ok&&Interlocked.Increment(ref written)==1&&notifyFirst)
+                        source.Send(new{kind="reportFirst",id=id});
+                    if(Interlocked.Decrement(ref remaining)==0)
+                        source.Send(new{kind="reportAck",id=id,count=written==0?-1:written});
+                };
             }
-            if(receipt)source.TrySend(new{kind="reportAck",id=ReportPacket.Number(packet),count=written});
-            else source.Write(packet);
+            foreach(var u in users)if(u!=source&&u.Reports)u.Out.Add(packet,done);
+            if(!receipt)source.Out.Add(packet);
         }
         void Control(Link c,Dictionary<string,object> obj){
             var now=clock.ElapsedMilliseconds;
             if(now-c.LastCmd>1000){c.LastCmd=now;c.Cmds=0;}
-            if(++c.Cmds>18){c.Dispose();return;}
+            if(++c.Cmds>18)throw new InvalidDataException();
             string op=obj.Str("op");
             if(op=="ping"){c.Send(new{kind="pong"});return;}
-            if(op=="enable"){c.Enabled=obj.Flag("value");if(!c.Enabled)ClearPoint(c.Slot);Roster();return;}
+            if(op=="enable"){c.Enabled=obj.Flag("value");if(!c.Enabled){c.Out.Discard(0x50);ClearPoint(c.Slot);}Roster();return;}
             if(op=="clear"){if(c.Enabled)ClearPoint(c.Slot);return;}
             if(op=="reports"){
                 c.Reports=obj.Flag("value");c.LocalPreview=c.Reports&&obj.Flag("localPreview");
-                if(!c.Reports)c.Published=0;Roster();return;
+                c.FirstForward=c.LocalPreview&&obj.Flag("firstForward");
+                if(!c.Reports)CancelReports(c);
+                Roster();return;
             }
             if(c.Slot!=1)return;
             if(op=="lock")locked=obj.Flag("value");
             else if(op=="kick"){
                 var member=users.FirstOrDefault(u=>u.Slot==obj.Num("id")&&u.Slot!=1);
-                if(member!=null){member.Dispose();users.Remove(member);ClearPoint(member.Slot);}
+                if(member!=null){member.Out.Stop();users.Remove(member);CancelReports(member);ClearPoint(member.Slot);}
             }else if(op=="map"&&Data.MapOK(obj.Num("id"))){
                 map=obj.Num("id");epoch=epoch==255?1:epoch+1;
-                foreach(var u in users)u.LastSeq=-1;
+                foreach(var u in users){u.LastSeq=-1;u.Out.Discard(0x50);}
             }else return;
             Roster();
         }
@@ -346,7 +378,9 @@ namespace Squad {
             if(closed)return;closed=true;
             StopBackup();
             try{listener.Stop();}catch{}
-            lock(gate){foreach(var c in users)c.Dispose();users.Clear();}
+            Link[] all;
+            lock(gate){all=users.ToArray();users.Clear();}
+            foreach(var c in all)c.Dispose();
             cert.Dispose();
         }
     }

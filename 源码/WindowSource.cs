@@ -61,12 +61,11 @@ namespace Squad {
                 var title=Label(caption.ToString());
                 if(!IsIconic(hwnd)&&ForegroundGame.Area(hwnd).IsEmpty)return null;
                 if(title.Length==0&&(GetStyle(hwnd,-20).ToInt64()&0x80)!=0)return null;
-                using(var process=Process.GetProcessById((int)pid)){
-                    string application=Label(process.ProcessName);
-                    if(application.Length==0)return null;
-                    return new WindowChoice{Hwnd=hwnd,pid=pid,tid=tid,started=process.StartTime.ToFileTimeUtc(),
-                        className=name,Caption=title.Length>0?title:application,App=application};
-                }
+                string application;long created;
+                if(!WindowIdentity.Describe(pid,out application,out created))return null;
+                application=Label(application);if(application.Length==0)return null;
+                return new WindowChoice{Hwnd=hwnd,pid=pid,tid=tid,started=created,
+                    className=name,Caption=title.Length>0?title:application,App=application};
             }catch{return null;}
         }
         public static List<WindowChoice> List(){
@@ -85,7 +84,7 @@ namespace Squad {
         public bool Verify(){
             if(!SameWindow()||ClassOf(Hwnd)!=className)return false;
             try{
-                using(var p=Process.GetProcessById((int)pid))return p.StartTime.ToFileTimeUtc()==started;
+                return WindowIdentity.StillRunning(pid,started);
             }catch{return false;}
         }
         public bool InFront(){
@@ -179,6 +178,29 @@ namespace Squad {
             watchTarget.Enabled=next!=null;
             PollMode();DescribeTarget(reason);
         }
+#if APP_TESTS
+        internal int simulateNotReady,bindRetries;
+#endif
+        async Task<BoundWindow> BindSelected(WindowChoice pick){
+            // A newly shown window may already pass IsWindow but CreateForWindow
+            // can still return E_INVALIDARG. Recheck this exact offer between tries.
+            for(int attempt=0;;attempt++){
+                if(ending||!generalMode||!offered.ContainsKey(pick.Token))return null;
+                if(!pick.Verify())throw new InvalidOperationException("窗口已关闭，请刷新后重选。");
+                try{
+#if APP_TESTS
+                    if(simulateNotReady>0){simulateNotReady--;throw new ArgumentException("fixture");}
+#endif
+                    return await Task.Run(()=>new BoundWindow(pick,lost=>Post(()=>TargetLost(lost))));
+                }catch(ArgumentException){
+                    if(attempt>=3)throw;
+#if APP_TESTS
+                    bindRetries++;
+#endif
+                }
+                await Task.Delay(80<<attempt);
+            }
+        }
         async void HandleTarget(Dictionary<string,object> msg){
             try{
                 string cmd=msg.Str("command");
@@ -206,7 +228,8 @@ namespace Squad {
                     if(liveTime.ElapsedMilliseconds-listAt>180000||!offered.TryGetValue(msg.Str("token"),out pick)||!pick.Verify())
                         throw new InvalidOperationException("窗口列表已过期或目标已关闭，请刷新后重选。");
                     // Bind in the same COM apartment used for all subsequent one-frame grabs.
-                    var bound=await Task.Run(()=>new BoundWindow(pick,lost=>Post(()=>TargetLost(lost))));
+                    var bound=await BindSelected(pick);
+                    if(bound==null)return;
                     if(ending||!generalMode||!offered.ContainsKey(pick.Token)){bound.Dispose();return;}
                     if(!bound.Valid()){bound.Dispose();throw new InvalidOperationException("窗口已关闭，请刷新后重选。");}
                     SwitchTarget(true,bound,"");
@@ -214,7 +237,14 @@ namespace Squad {
                 }
                 throw new InvalidOperationException("未知窗口操作");
             }catch(InvalidOperationException e){Publish(new{kind="targetError",message=e.Message});}
-             catch{Publish(new{kind="targetError",message="系统暂时无法访问该窗口，请恢复窗口后重选。"});}
+             catch(Exception e){
+#if APP_TESTS
+                System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"window-error.txt"),e+Environment.NewLine);
+#else
+                Debug.WriteLine(e.GetType().Name);
+#endif
+                Publish(new{kind="targetError",message="系统暂时无法访问该窗口，请恢复窗口后重选。"});
+             }
         }
         void Trial(bool enabled){
             if(!enabled){if(localTrial)SetReports(false);return;}

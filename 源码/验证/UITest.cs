@@ -49,6 +49,52 @@ namespace Squad {
             bmp.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name+".png"),System.Drawing.Imaging.ImageFormat.Png);
         }
     }
+    async Task VerifyPanelResume(){
+        byte[] picture;
+        using(var art=new Bitmap(1152,648)){
+            using(var g=Graphics.FromImage(art)){
+                g.Clear(Color.DarkBlue);g.FillRectangle(Brushes.Gold,556,304,40,40);
+                for(int x=420;x<470;x+=2)g.DrawLine(Pens.White,x,100,x,180);
+            }
+            picture=FrameGrab.Shrink(art,true);
+        }
+        Action<int> inject=n=>{
+            var packet=ReportPacket.Build(picture,n,1110,false);packet[1]=2;
+            OnReport(link,packet,reportGeneration);
+        };
+        inject(2001);
+        await TestCondition("feed.length===1&&current().image.naturalWidth===1152&&$('live').width===1152&&$('shotCanvas').width===1152",
+            "full-size JPEG retained for both preview canvases");
+        await TestCondition("(()=>{const ctx=$('live').getContext('2d');const a=ctx.getImageData(432,130,2,1).data;return a[0]-a[4]>130})()",
+            "HD preview preserves adjacent one-pixel details");
+        await JS("window.oldPhoto=current().image");
+        WindowState=FormWindowState.Minimized;
+        try{
+            await Task.Delay(90);
+            inject(2002);inject(2003);RemovePicture(2,2002);
+            ControlBoard("older");
+            Check(panelDirty&&shots.Count==2&&selection==1&&pinned&&shots[0].Serial==2003&&!shots[0].InPanel,
+                "minimized panel skips JPEG publication while native history and navigation remain active");
+        }finally{WindowState=FormWindowState.Normal;}
+        await TestCondition("feed.length===2&&feed[0].report.id===2003&&current().report.id===2001&&current().image===window.oldPhoto&&paused&&performance.now()-feed[0].stamp>=1000",
+            "restore reuses decoded JPEG with accurate age, pinned history and no withdrawn frame");
+        await JS("delete window.oldPhoto");
+        WindowState=FormWindowState.Minimized;
+        try{
+            await Task.Delay(90);
+            for(int i=2010;i<2034;i++)inject(i);
+            Check(panelDirty&&shots.Count==20&&selection==19&&shots[19].Serial==2001&&shots.Count(x=>!x.InPanel)==19,
+                "long minimized burst retains selected picture within the 20-item bound");
+        }finally{WindowState=FormWindowState.Normal;}
+        await TestCondition("feed.length===20&&current().report.id===2001&&feed[0].report.id===2033&&paused&&feed.every(x=>x.image.naturalWidth===1152)",
+            "one resume refresh matches the capped native history");
+        WindowState=FormWindowState.Minimized;
+        try{
+            await Task.Delay(90);
+            while(shots.Count>0)RemovePicture(2,shots[0].Serial);
+        }finally{WindowState=FormWindowState.Normal;}
+        await TestCondition("feed.length===0&&!current()&&$('mainShot').hidden","all hidden withdrawals clear the restored panel");
+    }
     async Task VerifyHostPreview(Peer teammate,byte[] picture){
         int delivered=0;byte[] image=null;int undo=0;
         teammate.OnReport=p=>{
@@ -105,12 +151,12 @@ namespace Squad {
             await TestCondition("current()?.self&&current().status==='发送中'","local preview ready for immediate F9");
             await JS("$('undo').click()");
             await Task.Delay(100);
-            Check(shots[0].RecallRequested&&shots[0].AwaitingWrite,"undo before transmission is ordered after the report");
+            Check(shots[0].RecallRequested&&shots[0].AwaitingWrite,"undo before transmission sets the cancellation flag");
         }finally{mayForward.Set();}
         await immediate;
         await TestCondition("feed.length===3&&current().report.slot===2","instant undo does not leave a duplicate");
         await Task.Delay(120);
-        Check(undo==2&&delivered==3&&shots.Count==before+2,"early undo also propagated once");
+        Check(undo==1&&delivered==2&&shots.Count==before+2,"early undo suppresses both the unsent image and the extra network withdrawal");
         // Exercise the legacy JPEG echo protocol with local preview still enabled.
         var receipt=link.OnReceipt;
         link.OnReceipt=null;link.SetReporting(true);
@@ -334,7 +380,11 @@ namespace Squad {
             try{
                 await JS("if($('netRoom').open)$('netRoom').close();$('reportTab').click();$('useWindow').click()");
                 await TestCondition("window.placement.state.general","window mode before trial to room");
+                int initialRetries=bindRetries;
+                simulateNotReady=1;
                 await ChooseFixture("入房练习窗口",false);
+                Check(bindRetries>initialRetries&&target!=null&&target.Choice.Hwnd==w.Handle&&!reporting&&captureBusy==0,
+                    "transient capture item failure retries only the selected window without taking an image");
                 await JS("$('localTrial').click()");
                 await TestCondition("$('liveHeading').textContent.includes('本机试报已开启')","trial for room join test");
                 await Task.Delay(330);FocusForTest(w.Handle);TapTestKey("fire");
@@ -385,6 +435,8 @@ namespace Squad {
             constructor(id,settings){
               this.handles={};this.mode=test.mode;this.destroyed=false;
               test.count++;test.active++;
+              if(this.mode==='changed')this.mode=test.count===1?'blocked':'signal';
+              if(this.mode==='worse')this.mode=test.count===1?'blocked':'silent';
               const cfg=settings.config;
               const urls=cfg.iceServers.flatMap(server=>[server.urls].flat());
               test.tcp=urls.some(url=>url.endsWith('?transport=tcp'));
@@ -402,6 +454,16 @@ namespace Squad {
             connect(peer){
               const handlers={},events={};
               const pc={remoteDescription:null,addEventListener:(n,f)=>events[n]=f};
+              if(this.mode==='clogged'){
+                 const dataChannel=new EventTarget();
+                 test.busy=true;test.sent=0;test.checks=0;
+                 Object.defineProperty(dataChannel,'bufferedAmount',{get(){test.checks++;return test.busy?300000:0}});
+                 test.release=()=>{test.busy=false;dataChannel.dispatchEvent(new Event('bufferedamountlow'))};
+                 setTimeout(()=>{pc.remoteDescription={type:'answer'};events.signalingstatechange();handlers.open()},50);
+                 return {peer,serialization:'raw',open:true,peerConnection:pc,dataChannel,on:(n,f)=>handlers[n]=f,
+                   send:payload=>{test.sent++;test.valid=payload instanceof ArrayBuffer&&payload.byteLength>0&&!test.busy;
+                     setTimeout(()=>handlers.close(),50)},close:()=>{}};
+              }
               setTimeout(()=>{
                  if(this.destroyed)return;
                  if(this.mode==='gone'){this.handles.error({type:'peer-unavailable'});return}
@@ -438,6 +500,14 @@ namespace Squad {
         await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('房主未响应')&&routeTest.count===2","unanswered room indicates stage two");
         await JS("routeTest.mode='signal';routeTest.count=0;$('netGo').click()");
         await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('联机 1')&&routeTest.count===2","signaling outage indicates stage one");
+        await JS("routeTest.mode='changed';routeTest.count=0;$('netGo').click()");
+        await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('联机 1')&&routeTest.count===2&&$('netProgress').querySelectorAll('.done').length===0","retry does not reuse first attempt's relay failure after losing signaling");
+        await JS("routeTest.mode='worse';routeTest.count=0;$('netGo').click()");
+        await TestCondition("!$('netGo').disabled&&$('netStatus').textContent.includes('联机 2')&&routeTest.count===2&&$('netProgress').querySelectorAll('.done').length===1","retry with silent owner ignores stale first answer");
+        await JS("routeTest.mode='clogged';routeTest.count=0;$('netGo').click()");
+        await TestCondition("routeTest.checks>0&&routeTest.sent===0&&$('netGo').disabled","WebRTC buffers withhold writes while full");
+        await JS("routeTest.release()");
+        await TestCondition("routeTest.valid&&routeTest.sent===1&&!$('netGo').disabled&&routeTest.count===1","draining the browser buffer resumes the exact pending TLS record without reconnecting");
         await JS("routeTest.mode='idle';routeTest.count=0;$('netGo').click()");
         await TestCondition("routeTest.active===1&&$('netGo').disabled","pending connection can be cancelled");
         await JS("$('netCancel').click()");
@@ -625,7 +695,7 @@ namespace Squad {
             await TestCondition("!$('emptyReport').hidden&&feed.length===0","startup shows no synthetic screenshots");
             Check(Text=="战术数据链 TACLINK","TACLINK desktop title");
             var info=FileVersionInfo.GetVersionInfo(Application.ExecutablePath);
-            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.1.0","EXE metadata credits LONGXB");
+            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.2.0","EXE metadata credits LONGXB");
             await TestCondition("$('productName').textContent.includes('TACLINK')&&$('productName').textContent.includes('战术数据链')&&document.title==='战术数据链 TACLINK'&&document.querySelector('meta[name=author]').content==='LONGXB'","visible product branding and author");
             await Snap("main-native");
             await JS("$('showGuide').click()");
@@ -701,6 +771,7 @@ namespace Squad {
             await JS("$('undo').click()");
             await TestCondition("feed.length===0","solo host can retract");
             Check(shots.Count==0&&boardHidden,"solo host board cleared after undo");
+            await VerifyPanelResume();
             var peer=new Peer(link.Invite,"队友A","local test","",v=>{},()=>{});peer.Start();
             peer.SetEnabled(true);peer.SetReporting(true);
             try{
@@ -741,6 +812,12 @@ namespace Squad {
               await Task.Delay(300);
               peer.Report(ReportPacket.Build(pic,106,250,false));
               await TestCondition("feed.length===2","two live images in history");
+              await JS("$('history').querySelectorAll('button')[1].click()");
+              await TestCondition("current().report.id===105&&paused","thumbnail picks the matching participant and image");
+              await Task.Delay(100);
+              Check(pinned&&selection==1&&shots[selection].Serial==105,"thumbnail synchronizes the native overlay");
+              ControlBoard("latest");
+              await TestCondition("current().report.id===106&&!paused","native keyboard selection also updates visible settings panel");
               await JS("$('older').click()");
               await TestCondition("current().report.id===105&&paused","rewind while location disabled");
               Check(selection==1&&pinned,"native overlay history follows previous button");

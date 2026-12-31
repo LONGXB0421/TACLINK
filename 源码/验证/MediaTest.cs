@@ -89,6 +89,14 @@ class MediaTest{
    }
    using(var shot=new BoardShot(ReportPacket.Build(large,902,16,true),"本人",2000)){
      Check(shot.Photo.Width==1152&&shot.Voice,"高清语音照片可预览");
+     var style=new OverlaySettings();
+     Check(shot.PaintStamp(shot.At+999,style,false)==0&&shot.PaintStamp(shot.At+1000,style,false)==1,"秒前标签在整秒边界刷新");
+     style.Stamp="off";
+     Check(shot.PaintStamp(shot.At,style,false)==shot.PaintStamp(shot.At+7999,style,false)&&
+         shot.PaintStamp(shot.At+7999,style,false)!=shot.PaintStamp(shot.At+8000,style,false),
+         "隐藏时间时只在八秒过期虚线切换时触发定时重绘");
+     style.Stamp="peek";
+     Check(shot.PaintStamp(shot.At+1400,style,false)<0&&shot.PaintStamp(shot.At+1400,style,true)==1,"放大才显示秒数时保留准确时间");
    }
    Check(!ReportPacket.ValidSize(1152,432)&&!ReportPacket.ValidSize(768,648),"拒绝畸形尺寸");
   }

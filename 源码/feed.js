@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const txt=(id,value)=>{$(id).textContent=value};
+const txt=(id,value)=>{const node=$(id);if(node.textContent!==String(value))node.textContent=value};
 const clamp=(n,lo,hi)=>Math.min(hi,Math.max(n,lo));
 const boards={};
 const viewW=784,viewH=442;
@@ -73,7 +73,7 @@ function paintTime(){
   $('popup').classList.toggle('old',old);
   txt('author',(paused?'回看 · ':old?'旧图 · ':'')+frameAuthor(item)+(item.type==='口令'?' · 口令':''));
  }
- document.querySelectorAll('#history [data-when]').forEach(e=>e.textContent=ago(+e.dataset.when));
+ document.querySelectorAll('#history [data-when]').forEach(e=>{const age=ago(+e.dataset.when);if(e.textContent!==age)e.textContent=age});
 }
 function auto(){
  clearTimeout(autoId);
@@ -99,13 +99,18 @@ function filmstrip(){
   const b=document.createElement('button');b.type='button';b.setAttribute('aria-pressed',String(f.id===chosen));
   b.setAttribute('aria-label','查看第 '+(start+n+1)+' 张，'+f.user+'，'+f.type+'，'+ago(f.stamp));
   const image=document.createElement('span');image.className='shot';
-  const mini=blank(260,147);mini.getContext('2d').drawImage(f.image,0,0,mini.width,mini.height);
+  if(!f.mini){f.mini=blank(260,147);f.mini.getContext('2d').drawImage(f.image,0,0,f.mini.width,f.mini.height)}
+  const mini=f.mini;
   const box=document.createElement('span');box.className='box';image.append(mini,box);
   const meta=document.createElement('span');meta.className='entry';
   const sender=document.createElement('span');sender.textContent=frameAuthor(f);sender.dataset.frameAuthor=f.id;
   const label=document.createElement('small');label.dataset.when=f.stamp;label.textContent=ago(f.stamp);
   meta.append(sender,label);b.append(image,meta);
-  b.addEventListener('click',()=>openAt(feed.findIndex(x=>x.id===f.id)));target.append(b);
+  b.addEventListener('click',()=>{
+    const at=feed.findIndex(x=>x.id===f.id);if(at<0)return;
+    if(f.report&&window.squadUI?.native)window.squadUI.send('board',{action:'select',slot:f.report.slot,id:f.report.id});
+    openAt(at);
+  });target.append(b);
  });
 }
 function display(rebuild=true){
@@ -113,7 +118,7 @@ function display(rebuild=true){
  if(!has){hidden=true;paused=false;unseen=0}
  $('popup').hidden=hidden||!has; $('popup').classList.toggle('history',paused);
  if(has){
-  $('shotCanvas').getContext('2d').drawImage(item.image,0,0);
+  $('shotCanvas').getContext('2d').drawImage(item.image,0,0,viewW,viewH);
   txt('author',(paused?'回看 · ':'')+frameAuthor(item)+(item.type==='口令'?' · 口令':''));
  }
  $('older').disabled=i<0||i>=feed.length-1;$('newer').disabled=i<=0;
@@ -132,11 +137,9 @@ function openAt(i){
  showFull(peeking);display();auto();
 }
 function addFrame({user,self=false,type='按键',at=performance.now(),point=pos,report=null}){
- const frame={user,self,type,stamp:at,id:++uid,image:blank(),status:report?.status||''};
- if(report){
-   frame.image.getContext('2d').drawImage(report.decoded,0,0,viewW,viewH);
-   frame.report={id:report.id,slot:report.slot};
- }else paint(frame.image,point);
+ const frame={user,self,type,stamp:at,id:++uid,image:report?.decoded||blank(),status:report?.status||''};
+ if(report)frame.report={id:report.id,slot:report.slot};
+ else paint(frame.image,point);
  feed.unshift(frame);
  const protecting=!!report?.holdOwn&&!!current()?.self&&!paused;
  const locked=!self&&(paused||zoomed||protecting);
@@ -225,7 +228,7 @@ window.addEventListener('keyup',e=>{
 window.addEventListener('pointerup',e=>{
  if(e.button===3||e.button===4)stopPeek();
 });
-$('newTip').addEventListener('click',()=>openAt(0));
+$('newTip').addEventListener('click',()=>run('latest'));
 for(const name of ['fire','undo','older','newer','latest','hide','incoming'])$(name).addEventListener('click',()=>run(name));
 function keyInfo(message='',bad=false){
  txt('keyInfo',message||(window.squadUI?.native?'点击功能后按新键，Esc 取消。点保存设置可保留。':'点击功能后按新键，Esc 取消。本页有效。'));$('keyInfo').classList.toggle('error',bad);
@@ -326,4 +329,4 @@ $('defaults').addEventListener('click',()=>{
  bindings={...defaults};bindName='';drawKeys();keyInfo();appearance();display();auto();message('已恢复默认设置');
 });
 matchMedia('(max-width:680px)').addEventListener('change',filmstrip);
-setInterval(paintTime,250);
+setInterval(()=>{if(!document.hidden&&feed.length)paintTime()},250);
