@@ -85,13 +85,175 @@ namespace Squad {
                 Check(Math.Abs(x-point[3])<.04&&Math.Abs(y-point[4])<.04,"world to chart control point "+view.Info.name);
             }
         }
+        // Synthetic camera points and lock checks. Explicit negatives protect stair gaps,
+        // adjacent wings, upper voids and outdoor points from being filled by future edits.
+        static void ExpectLevel(int map,double x,double y,double z,string expected){
+            string got=FloorGuide.At(map,x,y,z);
+            if(got!=expected)throw new Exception(String.Format(
+                "Map {0} ({1}, {2}, {3}) expected [{4}], got [{5}]",map,x,y,z,expected,got));
+        }
+        static void NewFloorChecks(){
+            ExpectLevel(1,415.4,2.2,35.6,"1楼");
+            ExpectLevel(1,416,5,34,"");
+            ExpectLevel(1,577.7,0.8,4.1,"1楼");
+            Check(true,"customs floor calibration including 3 probes");
+
+            ExpectLevel(1,64,2.7,-66,"1楼");
+            ExpectLevel(1,64,5.9,-66,"2楼");
+            ExpectLevel(1,64,9.4,-66,"3楼");
+            ExpectLevel(1,64,7,-66,"");
+            ExpectLevel(1,26.8,6,-60,"2楼");
+            ExpectLevel(1,26.8,9.4,-60,"");
+            ExpectLevel(1,53.5,9.4,-56,"");
+            ExpectLevel(1,352.2,2.6,-40.8,"1楼");
+            ExpectLevel(1,352.2,5.3,-40.8,"");
+            ExpectLevel(1,568.1,2.9,-114.3,"1楼");
+            ExpectLevel(1,478,4.1,-79,"1楼");
+            ExpectLevel(1,476,14.7,-71.9,"");
+            ExpectLevel(1,112.6,2.8,-56.4,"1楼");
+            ExpectLevel(1,263,3.1,-64,"1楼");
+            ExpectLevel(1,582.3,4.4,5.9,"2楼");
+            ExpectLevel(9,95.1,24.4,223.8,"1楼");
+            ExpectLevel(9,95.1,28.2,223.8,"2楼");
+            ExpectLevel(9,95.1,26.4,223.8,"");
+            ExpectLevel(9,103,28.2,223.8,"");
+            ExpectLevel(9,95.1,30.4,223.8,"");
+            Check(true,"warehouse platforms and ground zero showroom including 20 probes");
+
+            ExpectLevel(1,46.5,2.2,-72.6,"");
+            ExpectLevel(1,46.5,2.2,-72.5,"1楼");
+            ExpectLevel(4,144.5,-43.8,122.2,"");
+            ExpectLevel(6,119.8,4.9,289.3,"");
+            ExpectLevel(6,-22.6,10.7,-65.6,"");
+            ExpectLevel(6,-22.6,10.7,-65.5,"3楼");
+            ExpectLevel(12,6.4,1.1,9.3,"");
+            ExpectLevel(13,-.1,14.2,90.1,"");
+            ExpectLevel(13,-.1,14.2,-90.6,"");
+            ExpectLevel(13,-.1,14.2,-90.5,"-2层");
+            Check(true,"wire precision keeps the 10 cm margin on both boxes and interior wall segments");
+
+            ExpectLevel(3,-507,16.9,-390,"1楼");
+            ExpectLevel(3,-507,18.3,-390,"");
+            ExpectLevel(3,-507,20.2,-390,"2楼");
+            ExpectLevel(3,-539,20.1,-204,"2楼");
+            ExpectLevel(3,-539,16.9,-204,"1楼");
+            ExpectLevel(3,448.6,-13.3,65.6,"地下");
+            ExpectLevel(3,448.6,-10.1,65.6,"");
+            ExpectLevel(3,-389.2,4.2,11,"地下");
+            ExpectLevel(3,223,21.6,-707,"地下");
+            ExpectLevel(3,223,25.7,-707,"");
+            ExpectLevel(3,-655.2,8.7,183.1,"1楼");
+            Check(true,"woods floor calibration including 11 probes");
+
+            ExpectLevel(4,-220.4,-33.9,185.9,"2楼");
+            ExpectLevel(4,-220.7,-33.9,193.7,"2楼");
+            ExpectLevel(4,-239.8,-39.8,197.1,"1楼");
+            ExpectLevel(4,-239.8,-33.9,197.1,"");
+            ExpectLevel(4,-224,-37,193,"");
+            ExpectLevel(4,-512,-20.8,237,"2楼");
+            ExpectLevel(4,-314,-56.1,485,"2楼");
+            ExpectLevel(4,96,-44,108,"2楼");
+            ExpectLevel(4,142,-44,127,"2楼");
+            ExpectLevel(4,-229,-28.3,194,"");
+            Check(true,"shoreline floor calibration including 10 probes");
+
+            ExpectLevel(5,194.8,-5.8,-203.6,"1楼");
+            ExpectLevel(5,100.8,-5.6,43.7,"1楼");
+            ExpectLevel(5,-40.4,19.7,173.9,"1楼");
+            Check(true,"reserve floor calibration including 3 probes");
+
+            ExpectLevel(6,272.7,7.4,378.9,"2楼");
+            ExpectLevel(6,274.6,7.4,383.7,"2楼");
+            ExpectLevel(6,268.5,7.4,387.5,"2楼");
+            ExpectLevel(6,218,10.4,400.6,"3楼");
+            ExpectLevel(6,224.3,10.4,400.6,"3楼");
+            ExpectLevel(6,227.9,10.4,406.1,"3楼");
+            ExpectLevel(6,224.3,-0.2,400.6,"车库");
+            ExpectLevel(6,224.3,5,400.6,"1楼");
+            ExpectLevel(6,224.3,7.4,400.6,"");
+            ExpectLevel(6,272.7,10.4,378.9,"");
+            ExpectLevel(6,240,10.4,381,"");
+            Check(true,"concordia floor calibration including 11 probes");
+
+            ExpectLevel(6,101.2,1.5,129.4,"1楼");
+            ExpectLevel(6,104.3,5,129.2,"2楼");
+            ExpectLevel(6,80.1,4.9,138.5,"2楼");
+            ExpectLevel(6,124.2,14.6,143.4,"5楼");
+            ExpectLevel(6,177.7,6.9,78.8,"4楼");
+            ExpectLevel(6,177.7,9.3,78.8,"");
+            ExpectLevel(6,49.5,12.8,147.8,"");
+            ExpectLevel(6,45.3,6.7,151,"2楼");
+            ExpectLevel(6,-133.5,9.7,272.9,"3楼");
+            ExpectLevel(6,-27.8,10.6,-60.7,"3楼");
+            ExpectLevel(6,66.9,7.9,310.7,"2楼");
+            ExpectLevel(6,58,12.8,271,"屋顶");
+            ExpectLevel(6,185,2.8,100.7,"2楼");
+            ExpectLevel(6,120,7.8,290.8,"2楼");
+            ExpectLevel(6,121.5,5.8,-35,"2楼");
+            ExpectLevel(6,132,4.1,-24.7,"2楼");
+            ExpectLevel(6,132,6.1,-24.7,"");
+            ExpectLevel(6,-62.4,7.9,460.3,"2楼");
+            ExpectLevel(6,226.7,-3,68,"1楼");
+            Check(true,"streets floor calibration including 19 probes");
+
+            ExpectLevel(7,-81.3,22.3,-90.7,"2楼");
+            ExpectLevel(7,-81.3,22.3,-57.4,"2楼");
+            ExpectLevel(7,-81.3,19.9,-90.7,"1楼");
+            ExpectLevel(7,-81.3,21,-90.7,"");
+            ExpectLevel(7,-81.3,26,-90.7,"");
+            ExpectLevel(7,-110.2,22,-14.4,"2楼");
+            ExpectLevel(7,-120,38,87,"下层");
+            ExpectLevel(7,-120,41.4,87,"主层");
+            ExpectLevel(7,-120,44.4,87,"阁楼");
+            ExpectLevel(7,-75.4,10.1,-290.6,"2楼");
+            ExpectLevel(7,333.8,6.1,519.1,"2楼");
+            ExpectLevel(7,328.6,6,487.2,"2楼");
+            ExpectLevel(7,355.2,16.6,549.4,"1楼");
+            Check(true,"chalet floor calibration including 13 probes");
+
+            ExpectLevel(7,32.9,5.9,-636.2,"1楼");
+            ExpectLevel(7,-120.9,5.9,-736.5,"1楼");
+            ExpectLevel(7,-176.5,5.9,-654.2,"1楼");
+            ExpectLevel(7,32.7,9.6,-647.5,"2楼");
+            ExpectLevel(7,-111.4,9.5,-735.4,"2楼");
+            ExpectLevel(7,-198.2,9.5,-638,"2楼");
+            ExpectLevel(7,37.3,15.1,-653.4,"屋顶");
+            ExpectLevel(7,-130.8,15.1,-729.8,"屋顶");
+            ExpectLevel(7,-188.3,15.1,-642.8,"屋顶");
+            ExpectLevel(7,39,9.5,-623,"");
+            ExpectLevel(7,32.7,12,-647.5,"");
+            ExpectLevel(7,27,15.7,-660,"");
+            ExpectLevel(7,-79.5,10.4,-288.5,"");
+            Check(true,"water floor calibration including 13 probes");
+
+            ExpectLevel(11,270,-58.7,-267,"主层");
+            ExpectLevel(11,95,-58.7,-115,"主层");
+            ExpectLevel(11,274,-55.5,-267,"");
+            ExpectLevel(11,222,-31.4,85,"");
+            ExpectLevel(11,250,-58.7,-290,"");
+            ExpectLevel(11,274,-58.7,-267,"");
+            ExpectLevel(11,82,-58.7,-115,"");
+            Check(true,"terminal floor calibration including 7 probes");
+
+            ExpectLevel(12,2.7,2.1,-31.7,"1楼");
+            ExpectLevel(12,2.7,3.1,-31.7,"");
+            ExpectLevel(12,2.7,5.2,-31.7,"2楼");
+            ExpectLevel(12,-2.5,2.3,-34.2,"1楼");
+            ExpectLevel(12,-10.6,5.2,-27.4,"");
+            ExpectLevel(12,2.7,7,-31.7,"");
+            ExpectLevel(12,9.4,1.3,7.7,"1楼");
+            ExpectLevel(12,9.4,5,7.7,"");
+            ExpectLevel(12,9.7,1.3,-11.1,"1楼");
+            ExpectLevel(12,-30.1,2,-15.5,"1楼");
+            Check(true,"labyrinth floor calibration including 10 probes");
+        }
         static void FloorChecks(){
             var all=Data.Maps.SelectMany(m=>FloorGuide.Areas(m.id)).ToArray();
-            Check(all.Select(a=>a.map).Distinct().Count()==9&&all.All(a=>a.box.Length==4&&
+            Check(all.Select(a=>a.map).Distinct().OrderBy(n=>n).SequenceEqual(Data.Maps.Select(m=>m.id))&&all.All(a=>a.box.Length==4&&
                 a.box[0]<a.box[1]&&a.box[2]<a.box[3]&&a.bands.Length>0&&
                 a.bands.All(b=>b.high-b.low>.4&&b.label.Length>0&&b.label.Length<=3)&&
                 (a.rings==null||a.rings.All(r=>r.Length>=6&&r.Length%2==0))),
-                "floor data structure and compact labels for nine maps");
+                "floor data structure and compact labels for every chart");
             foreach(var region in all){
                 var b=region.box;bool hit=false;
                 for(int i=0;i<31&&!hit;i++)for(int j=0;j<31&&!hit;j++){
@@ -135,7 +297,8 @@ namespace Squad {
                 FloorGuide.At(10,-160,5.2,-355)=="2楼"&&FloorGuide.At(13,-7.7,27.5,42.4)=="3层"&&
                 FloorGuide.At(13,0,11,20)==""&&FloorGuide.At(13,0,38,20)=="",
                 "lab technical level and ambiguous or closed icebreaker decks");
-            Check(new[]{0,3,7,11,12,14}.All(id=>FloorGuide.At(id,1,3,4)=="")&&
+            NewFloorChecks();
+            Check(new[]{0,14}.All(id=>FloorGuide.At(id,1,3,4)=="")&&
                 FloorGuide.At(1,double.NaN,4,148)==""&&FloorGuide.At(1,230,double.NaN,148)==""&&
                 FloorGuide.At(8,-9000,1,0)=="","invalid and unsupported locations have no tag");
             var layer=Roster(1);
@@ -153,6 +316,11 @@ namespace Squad {
             timer.Stop();
             Check(matches==50000,"repeatable position inference");
             Console.WriteLine("METRIC floor lookup 50000 calls {0:F2} ms",timer.Elapsed.TotalMilliseconds);
+            timer.Restart();matches=0;
+            for(int i=0;i<50000;i++)if(FloorGuide.At(6,124.2,14.6,143.4)=="5楼")matches++;
+            timer.Stop();
+            Check(matches==50000,"repeatable floor inference on dense Streets map");
+            Console.WriteLine("METRIC Streets floor lookup 50000 calls {0:F2} ms",timer.Elapsed.TotalMilliseconds);
         }
         static void MeasureOverlay(){
             var roster=Roster(1);
@@ -307,7 +475,50 @@ namespace Squad {
             }
             Check(cases==18000,"18000 five-person compact, overlapping and edge cases");
         }
+        static void FloorPreviews(){
+            TeamLayer team;
+            team=Roster(3);
+            Add(team,1,3,-507,16.9,-390,315,400);
+            Add(team,2,3,-510,20.2,-386,205,2200);
+            Add(team,3,3,-539,20.1,-204,90,6300);
+            Render(team,544,true,true,"taclink-floors-3");
+            Check(team.FloorForTest(1)=="1楼"&&team.FloorForTest(2)=="2楼"&&team.FloorForTest(3)=="2楼",
+                "map 3 local preview uses independently calculated native tags");
+
+            team=Roster(6);
+            Add(team,1,6,211,0.2,406.7,60,400);
+            Add(team,2,6,272.7,7.4,378.9,125,2200);
+            Add(team,3,6,224.3,10.4,400.6,260,6300);
+            Render(team,544,true,true,"taclink-floors-6");
+            Check(team.FloorForTest(1)=="车库"&&team.FloorForTest(2)=="2楼"&&team.FloorForTest(3)=="3楼",
+                "map 6 local preview uses independently calculated native tags");
+
+            team=Roster(7);
+            Add(team,1,7,40,6.5,-647,142,400);
+            Add(team,2,7,32.7,9.6,-647.5,288,2200);
+            Add(team,3,7,37.3,15.7,-653.4,38,6300);
+            Render(team,544,true,true,"taclink-floors-7");
+            Check(team.FloorForTest(1)=="1楼"&&team.FloorForTest(2)=="2楼"&&team.FloorForTest(3)=="屋顶",
+                "map 7 local preview uses independently calculated native tags");
+
+            team=Roster(11);
+            Add(team,1,11,266,-58.7,-215,28,400);
+            Add(team,2,11,285,-58.7,-246,187,2200);
+            Add(team,3,11,273.8,-58.7,-270.4,290,6300);
+            Render(team,544,true,true,"taclink-floors-11");
+            Check(team.FloorForTest(1)=="主层"&&team.FloorForTest(2)=="主层"&&team.FloorForTest(3)=="主层",
+                "map 11 local preview uses independently calculated native tags");
+
+            team=Roster(12);
+            Add(team,1,12,-10.6,2.2,-27.4,15,400);
+            Add(team,2,12,2.7,2.1,-31.7,147,2200);
+            Add(team,3,12,-7.7,5.2,-32.5,304,6300);
+            Render(team,544,true,true,"taclink-floors-12");
+            Check(team.FloorForTest(1)==""&&team.FloorForTest(2)=="1楼"&&team.FloorForTest(3)=="2楼",
+                "map 12 local preview uses independently calculated native tags");
+        }
         static void DrawSamples(){
+            FloorPreviews();
             var t=Roster(1);Render(t,272,true,true,"waiting");
             Add(t,1,1,203,.9,123,335,400);Add(t,2,1,230,3.9,151,253,2260);Add(t,3,1,177,6.8,158,120,6300);
             Render(t,544,true,true,"taclink-team-hud");

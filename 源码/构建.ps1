@@ -53,7 +53,7 @@ $output=Join-Path $OutputDir $exe
 & $csc @flags "/out:$output" @files
 if($LASTEXITCODE -ne 0){throw '构建失败'}
 if(!$TestSource){
-    # Both previews use the same atlas as the EXE. The distributable EXE already
+    # All previews use the same atlas as the EXE. The distributable EXE already
     # contains its per-map resources and loads them only on demand.
     $data='['+((1..13 | ForEach-Object {Get-SourceText ('地图\{0:00}.json' -f $_)}) -join ',')+']'
     $browserPage=$page.Replace('const terrainPalette=',("const localCharts="+$data+";`nconst terrainPalette="))
@@ -64,5 +64,9 @@ if(!$TestSource){
     $preview=$preview.Replace('{{palette}}',(Get-SourceText '地图\图例.json')).Replace('{{dialog}}',(Get-SourceText 'atlas-body.html'))
     $preview=$preview.Replace('{{renderer}}',(Get-SourceText 'map.js')).Replace('{{atlas}}',(Get-SourceText 'atlas.js'))
     [IO.File]::WriteAllText((Join-Path $OutputDir 'TACLINK_地图册预览.html'),$preview,$utf8)
+    $floorPage=(Get-SourceText 'floor-preview.html').Replace('{{palette}}',(Get-SourceText '地图\图例.json'))
+    $floorPage=$floorPage.Replace('{{maps}}',(Get-SourceText 'locations.json')).Replace('{{charts}}',$data)
+    $floorPage=$floorPage.Replace('{{floors}}',(Get-SourceText '地图\楼层.json')).Replace('{{renderer}}',(Get-SourceText 'map.js'))
+    [IO.File]::WriteAllText((Join-Path $OutputDir 'TACLINK_楼层核对.html'),$floorPage,$utf8)
 }
 Write-Output $output

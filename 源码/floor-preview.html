@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="author" content="LONGXB">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>TACLINK · 楼层核对</title>
+<style>
+:root{--bg:#0d1416;--panel:#131f21;--muted:#a5b8b9;--line:#2a3e40;--yellow:#ffda70;--green:#8de5c0;--ink:#edf3f1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Microsoft YaHei UI","PingFang SC",sans-serif}
+h1,h2,p{margin:0}
+button,select,input{font:inherit;color:inherit;border-radius:7px;min-height:36px;background:#0e181a;border:1px solid #385151;padding:6px 11px;max-width:100%}
+button,select{cursor:pointer}
+button:hover,select:hover{border-color:var(--green)}
+input::placeholder{color:#91a4a6}
+:focus-visible{outline:2px solid var(--yellow);outline-offset:1px}
+button[aria-pressed=true]{background:#354747;color:var(--ink);border-color:#506a69}
+header,.heading,.legend,.notice,.range,.fields,.filters,.bar,.opt,.result,.title{display:flex;align-items:center}
+header{height:66px;border-bottom:1px solid var(--line);padding:0 clamp(18px,3vw,48px);gap:12px}
+.brand{color:var(--yellow);font:900 19px/1 Arial,sans-serif;letter-spacing:1px}
+h1{font-size:17px;font-weight:600;border-left:1px solid #3d5052;padding-left:17px;margin-left:4px}
+.meta{margin-left:auto;text-align:right;color:var(--muted);font-size:12px}
+.offline{display:inline-flex;gap:7px;align-items:center;margin-left:10px;color:var(--green)}
+.offline:before{content:"";width:7px;height:7px;background:currentColor;border-radius:100%}
+main{width:min(1620px,96vw);height:calc(100dvh - 104px);min-height:610px;margin:18px auto 20px;display:grid;grid-template-columns:clamp(265px,24%,355px) minmax(0,1fr);gap:16px}
+.panel{min-width:0;min-height:0;border:1px solid var(--line);background:var(--panel);border-radius:13px;overflow:hidden}
+aside{display:flex;flex-direction:column}
+.filters{align-items:stretch;flex-direction:column;padding:15px;gap:10px}
+select{width:100%;font-size:16px;font-weight:600}
+.opt{justify-content:space-between;gap:8px;color:var(--muted);font-size:12px}
+.opt label{display:flex;align-items:center;gap:5px;cursor:pointer}
+input[type=checkbox]{width:15px;height:15px;min-height:0;margin:0;accent-color:var(--green)}
+#list{border-top:1px solid var(--line);overflow:auto;padding:6px;flex:1;scrollbar-color:#42595b #10191a}
+#list button{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;gap:7px;background:none;border:1px solid transparent;padding:11px 12px;line-height:1.45}
+#list button+button{margin-top:2px}
+#list button:hover{background:#203134}
+#list button[aria-current=true]{background:#34382a;border-color:#6b6040;color:var(--yellow);font-weight:600}
+#list small{white-space:nowrap;color:var(--muted);font-size:12px}
+#list [aria-current=true] small{color:var(--yellow)}
+.empty{padding:14px;color:var(--muted)}
+.sidefoot{padding:13px 17px;border-top:1px solid var(--line);color:var(--muted);font-size:12px;line-height:1.7}
+.sidefoot strong{display:block;color:#d4e1dc;font-size:13px;margin-bottom:4px}
+.view{display:flex;flex-direction:column}
+.heading{justify-content:space-between;padding:14px 20px;gap:10px;border-bottom:1px solid var(--line)}
+.title{gap:10px;flex-wrap:wrap}
+h2{font-size:20px;letter-spacing:.2px}
+#status{font-size:12px;color:var(--green);padding:2px 7px;background:#1e3830;border-radius:4px}
+#status:empty{display:none}
+.bar{gap:5px;white-space:nowrap}
+.bar button{font-size:13px;min-height:32px;padding:5px 13px}
+.map{min-height:222px;flex:1;position:relative;background:#0f1a21}
+canvas{position:absolute;inset:0;display:block;width:100%;height:100%;cursor:crosshair}
+.legend{position:absolute;top:12px;left:13px;border:1px solid #294345;border-radius:7px;background:#0b151ace;font-size:12px;padding:6px 10px;color:#ced9d7;gap:12px;pointer-events:none}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{display:inline-block;width:12px;height:9px;background:#ffda7040;outline:1px solid var(--yellow)}
+.legend span+span i{background:#8de5c020;outline-color:var(--green)}
+.control{border-top:1px solid var(--line);padding:14px 20px 11px}
+.range{gap:8px;flex-wrap:wrap}
+#levels{display:flex;gap:5px;flex-wrap:wrap}
+#levels button{font-weight:600;min-height:31px;font-size:13px;padding:5px 13px}
+#levels [aria-pressed=true]{background:var(--yellow);color:#211d10;border-color:var(--yellow)}
+#limits{font-size:12px;color:var(--muted);margin-left:auto}
+.fields{gap:10px;margin-top:12px;flex-wrap:wrap}
+.fields label{display:flex;align-items:center;gap:8px;color:#a6b9ba;font:600 14px Consolas,monospace;flex:1;max-width:145px}
+.fields input{min-width:0;width:100%;font:15px Consolas,monospace;font-variant-numeric:tabular-nums;color:#effaf6}
+.fields button{color:var(--ink)}
+.fields .accept{background:var(--green);border-color:var(--green);color:#09241a;font-weight:700}
+.fields .accept:hover{filter:brightness(1.08)}
+.result{gap:9px;margin-top:12px;border-top:1px solid var(--line);padding-top:11px}
+#result{font-weight:700;color:var(--green);font-size:16px}
+#result.none{color:var(--yellow)}
+#note{font-size:12px;color:var(--muted)}
+#overall{font-size:12px;color:var(--muted);margin-left:auto}
+.notice{font-size:12px;line-height:1.55;color:var(--muted);background:#111b1d;padding:10px 20px;border-top:1px solid var(--line)}
+@media(max-width:970px){main{grid-template-columns:255px minmax(0,1fr);gap:10px}.fields{gap:7px}.fields label{min-width:80px}.control,.heading{padding:12px}.heading h2{font-size:17px}.notice{padding:9px 12px}#overall{display:none}.range{gap:6px}.fields button{font-size:13px;padding:6px 8px}}
+@media(max-width:760px){header{height:53px;gap:7px;padding:0 12px}h1{font-size:15px;padding-left:10px}.meta .version{display:none}.brand{font-size:16px}main{display:flex;flex-direction:column;width:calc(100vw - 20px);height:auto;min-height:0;margin:10px auto}.filters{display:grid;gap:7px;grid-template-columns:1fr 1fr;padding:9px}.filters input{min-width:0}.opt{grid-column:1/-1}.panel{overflow:hidden}.sidefoot{display:none}#list{display:flex;flex:0 0 auto;overflow:auto;padding:6px}#list button{width:auto;min-width:max-content;padding:8px 9px}#list button+button{margin:0 0 0 4px}#list small{display:none}.heading{gap:4px;flex-wrap:wrap}.map{min-height:265px;flex:0 0 41vh}.fields label{max-width:none}.fields button{flex:1 0 36%}#levels button{padding:5px 10px}.range{font-size:13px}#limits{margin-left:0}.legend{top:7px;left:7px}.result{flex-wrap:wrap}.notice{display:block}.bar button{padding:4px 9px}#mobileGap{display:block!important;margin-top:7px}.empty{padding:8px}}
+</style>
+</head>
+<body>
+<header>
+<svg width="27" height="27" viewBox="0 0 28 28" fill="none" stroke="#ffda70" stroke-width="2.2" aria-hidden="true"><path d="M2 10V2h8M18 2h8v8m0 8v8h-8m-8 0H2v-8M14 6l8 8-8 8-8-8z"/><circle cx="14" cy="14" r="1.5" fill="#ffda70"/></svg>
+<span class="brand">TACLINK</span><h1>楼层核对</h1>
+<div class="meta"><span class="version">v1.3.6　·　LONGXB</span><span class="offline">本机离线</span></div>
+</header>
+<main>
+<aside class="panel">
+<div class="filters">
+<select id="maps" aria-label="选择地图"></select>
+<input type="search" id="search" placeholder="查本图建筑或房号" maxlength="60" aria-label="查本图建筑或房号" autocomplete="off">
+<div class="opt"><span id="count"></span><label><input type="checkbox" id="added">仅看本次新增</label></div>
+</div>
+<nav id="list" aria-label="选择建筑或区域"></nav>
+<div class="sidefoot"><strong>这张图还有哪些空白</strong><p id="gap"></p></div>
+</aside>
+<section class="view panel">
+<div class="heading">
+<div class="title"><h2 id="name"></h2><span id="status"></span></div>
+<div class="bar"><button type="button" id="near">附近</button><button type="button" id="whole">全图</button></div>
+</div>
+<div class="map">
+<canvas id="chart" aria-label="楼层覆盖范围。点击地图可更改 X、Z，保留相机高度 Y。"></canvas>
+<div class="legend"><span><i></i>所选区域</span><span><i></i>其他区域</span></div>
+</div>
+<div class="control">
+<div class="range"><strong>试选楼层</strong><div id="levels"></div><span id="limits"></span></div>
+<form class="fields" id="fields" autocomplete="off">
+<label>X<input type="number" required step="any" id="x" aria-label="相机 X"></label>
+<label>Y<input type="number" required step="any" id="y" aria-label="相机高度 Y"></label>
+<label>Z<input type="number" required step="any" id="z" aria-label="相机 Z"></label>
+<button class="accept" type="submit">核对坐标</button><button id="reset" type="button">恢复示例</button>
+</form>
+<div class="result" aria-live="polite"><span id="result"></span><span id="note"></span><span id="overall"></span></div>
+</div>
+<div class="notice"><div>点地图可改平面位置，保留相机高度 Y。彩色轮廓只表示规则范围，楼梯和边界附近可能留空。示例为模拟坐标。<span id="mobileGap" style="display:none"></span></div></div>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const terrainPalette={{palette}};
+const squadMaps={{maps}};
+const floorAtlas={{floors}};
+const localCharts={{charts}};
+{{renderer}}
+// Standalone only. All coordinates pass through the same floorAt as the desktop map.
+const gaps=[
+  '',
+  '4 号仓库的上层通道、7 号仓库主厅高处及部分外置楼梯还缺实测。17 号仓库只在吊机附近估算三楼。',
+  '车库上层的三家卖场沿用 2 楼编号。部分坡道、中庭和独立平台未细分。',
+  '只标村庄藏身屋、老屋、旧伐木场和三处地堡的局部。狙击山地堡、地面入口及其他民居仍需核对。',
+  '疗养院外已补发电站、气象站、海边警察局和两栋别墅的局部。发电站中间平台、屋顶和多数村屋仍留空。',
+  '围栏岗塔、密封门地堡上段和部分地道未单列。不同地堡里的“地下”不代表相互连通。',
+  '康科迪亚只标已核对的两翼。松木酒店 215 之外、邮局连廊的半层和许多公寓仍需实测。',
+  '三座厂房的二楼只覆盖部分办公室。红顶豪宅按下层、主层和阁楼区分。岛上高处、变电所和隧道仍需核对。',
+  '按主要高度分地道和三层。栈桥、钢架和坡道并非每处都有独立规则。',
+  'M 展厅只覆盖有参照点的一侧。国际酒店、纳卡塔尼和酒商店尚未独立标定。',
+  '技术层、主层和局部二楼已有规则。中庭、管道和楼梯过渡位置要结合现场确认。',
+  '仅航站楼、行政楼的一部分标为主层。码头楼梯上端、仓库、军械库和吊机都不报上层。',
+  '只在 02 号阀门房估算两层。01、04 号门及主出口附近缺少完整分层依据。',
+  '负三层与负二层部分相互重叠。无法确认的下层与封闭的 7 层保留空白。'
+];
+// v1.3.5 regions are retained first within each map.
+const previous=[0,17,1,0,5,14,6,0,1,7,2,0,0,1];
+const first=[0,19,0,0,5,14,6,8,0,7,0,0,0,0];
+const zones=squadMaps.map(m=>floorAtlas.filter(a=>a.map===m.id).map((a,i)=>({...a,i,added:i>=previous[m.id]})));
+const number=n=>+n.toFixed(2);
+const mid=b=>number((b.low+b.high)/2);
+const format=(n)=>String(number(n));
+const field=key=>$(key).valueAsNumber;
+const press=(el,on)=>el.setAttribute('aria-pressed',String(on));
+const canvas=$('chart');
+const inZone=TacticalMap.contains;
+let map,region,point,whole=false,toWorld,job=0,visible=[];
+const zoneRings=zone=>{
+  if(zone.rings)return zone.rings;
+  const [a,b,c,d]=zone.box;
+  return [[a,c,b,c,b,d,a,d]];
+};
+function trace(zone,project){
+  const path=new Path2D();
+  for(const ring of zoneRings(zone)){
+    const p=project(ring[0],ring[1]);path.moveTo(p[0],p[1]);
+    for(let i=2;i<ring.length;i+=2)path.lineTo(...project(ring[i],ring[i+1]));
+    path.closePath();
+  }
+  return path;
+}
+function pointFor(zone){
+  if(zone.demo)return zone.demo;
+  const [a,b,c,d]=zone.box;
+  const valid=(x,z)=>inZone(zone,x,z)&&zone.bands.every(v=>TacticalMap.floorAt(map,{x,y:mid(v),z})===v.label);
+  // Start with a verified interior position when a region has disconnected wings.
+  if(zone.map===7&&zone.name==='污水厂 1 号办公区'&&valid(32.7,-647.5))return zone.demo={x:32.7,z:-647.5};
+  const x0=number((a+b)/2),z0=number((c+d)/2);
+  if(valid(x0,z0))return zone.demo={x:x0,z:z0};
+  for(const n of [9,31]){
+    let best=null,cost=Infinity;
+    for(let i=0;i<n;i++)for(let j=0;j<n;j++){
+      const x=number(a+(b-a)*(i+.5)/n),z=number(c+(d-c)*(j+.5)/n),f=(x-x0)**2+(z-z0)**2;
+      if(f<cost&&valid(x,z)){cost=f;best={x,z}}
+    }
+    if(best)return zone.demo=best;
+  }
+  throw new Error('缺少可用核对点 '+zone.name);
+}
+function render(){
+  if(!region)return;
+  const view=TacticalMap.oriented(map),[a,b,c,d]=view.bounds;
+  const {width:w,height:h,ratio}=TacticalMap.screenSize(canvas);
+  if(w<40||h<40)return;
+  const [mx,mz]=view.xy(point.x,point.z);
+  const project=(x,z)=>view.xy(x,z);
+  const base=Math.min((w-2*Math.min(50,w*.1))/(b-a),(h-62)/(d-c));
+  const v={atlas:true,zoom:1,panX:0,panY:0,labels:true};
+  if(!whole){
+    const [l,r,u,t]=region.box;
+    const p=[[l,u],[l,t],[r,u],[r,t]].map(([x,z])=>project(x,z));
+    const sx=p.map(q=>q[0]),sz=p.map(q=>q[1]);
+    let left=Math.min(...sx),right=Math.max(...sx),low=Math.min(...sz),high=Math.max(...sz);
+    if(mx<left-15||mx>right+15||mz<low-15||mz>high+15){
+      left=mx-18;right=mx+18;low=mz-18;high=mz+18;
+    }else{
+      left=Math.min(left,mx);right=Math.max(right,mx);low=Math.min(low,mz);high=Math.max(high,mz);
+    }
+    const scale=Math.max(base,Math.min((w-38)/((right-left)*1.26+15),(h-78)/((high-low)*1.26+15)));
+    v.zoom=scale/base;
+    v.panX=((a+b)-(left+right))*.5*scale;
+    v.panY=((low+high)-(c+d))*.5*scale+12;
+  }
+  TacticalMap.draw(canvas,map,[],0,false,false,v);
+  const px=(x,z)=>{const [u,w]=view.xy(x,z);return [v.cx+(u-(a+b)/2)*v.scale,v.cz-(w-(c+d)/2)*v.scale]};
+  const [cx0,cz0]=px(0,0),[cx1,cz1]=px(1,0),[cx2,cz2]=px(0,1);
+  toWorld=(x,y)=>({x:number(((x-cx0)*(cx1-cx0)+(y-cz0)*(cz1-cz0))/(v.scale*v.scale)),
+                    z:number(((x-cx0)*(cx2-cx0)+(y-cz0)*(cz2-cz0))/(v.scale*v.scale))});
+  const ctx=canvas.getContext('2d');
+  ctx.save();ctx.setTransform(ratio,0,0,ratio,0,0);ctx.lineJoin='round';
+  function cover(zone,focus){
+    const path=trace(zone,px);
+    ctx.fillStyle=focus?'#ffda702e':'#92f4c80b';ctx.strokeStyle=focus?'#ffda70':'#8de5c087';
+    ctx.lineWidth=focus?2.2:1.1;ctx.fill(path,'evenodd');ctx.stroke(path);
+  }
+  for(const z of zones[map.id-1])if(z!==region)cover(z,false);
+  cover(region,true);
+  const [x,y]=px(point.x,point.z);
+  const good=TacticalMap.floorAt(map,point);
+  ctx.fillStyle=good?'#ffda70':'#f2f7f7';ctx.strokeStyle='#0c1718';ctx.lineWidth=2.5;
+  ctx.beginPath();ctx.arc(x,y,6.4,0,2*Math.PI);ctx.fill();ctx.stroke();
+  ctx.lineWidth=1.55;ctx.strokeStyle=ctx.fillStyle;ctx.beginPath();
+  for(const [ux,uy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+    ctx.moveTo(x+ux*9,y+uy*9);ctx.lineTo(x+ux*15,y+uy*15);
+  }
+  ctx.stroke();ctx.restore();
+}
+function repaint(){
+  if(!job)job=requestAnimationFrame(()=>{job=0;render()});
+}
+function list(){
+  const q=$('search').value.toLowerCase().replace(/\s+/g,'');
+  const all=zones[map.id-1],added=all.filter(z=>z.added).length;
+  visible=all.filter(z=>(!$('added').checked||z.added)&&z.name.toLowerCase().replace(/\s+/g,'').includes(q));
+  $('count').textContent=(q||$('added').checked)?'找到 '+visible.length+' 个区域':all.length+' 个区域 · 新增 '+added;
+  const children=[];
+  for(const z of visible){
+    const button=document.createElement('button'),summary=document.createElement('small');
+    button.type='button';button.dataset.index=z.i;
+    button.setAttribute('aria-current',String(z===region));button.append(z.name);
+    const labels=z.bands.map(b=>b.label);
+    summary.textContent=labels.length<3?labels.join(' / '):labels.length+' 个区间';
+    button.append(summary);button.onclick=()=>choose(z);children.push(button);
+  }
+  if(!children.length){
+    const msg=document.createElement('div');msg.className='empty';
+    msg.textContent='没有匹配项。清空搜索或取消“仅看本次新增”即可查看全部。';children.push(msg);
+  }
+  $('list').replaceChildren(...children);
+}
+function update(){
+  const f=TacticalMap.floorAt(map,point);
+  const matching=zones[map.id-1].filter(z=>inZone(z,point.x,point.z));
+  const chosen=matching.find(z=>z.bands.some(b=>b.label===f&&point.y>b.low+.20000001&&point.y<b.high-.20000001));
+  const levels=[];
+  for(const z of [region,...matching.filter(x=>x!==region)])for(const b of z.bands){
+    if(z!==region&&TacticalMap.floorAt(map,{...point,y:mid(b)})!==b.label)continue;
+    if(!levels.some(v=>v.label===b.label))levels.push(b);
+  }
+  levels.sort((a,b)=>a.low-b.low);
+  const current=levels.find(b=>b.label===f&&point.y>b.low+.20000001&&point.y<b.high-.20000001);
+  $('levels').replaceChildren(...levels.map(b=>{
+    const el=document.createElement('button');el.type='button';el.textContent=b.label;press(el,b===current);
+    el.title='相机高度 Y 在 '+format(b.low+.2)+' 和 '+format(b.high-.2)+' 之间';
+    el.onclick=()=>{
+      if(TacticalMap.floorAt(map,{...point,y:mid(b)})!==b.label)point={...pointFor(region)};
+      point.y=mid(b);update();
+    };
+    return el;
+  }));
+  $('limits').textContent=current?format(current.low+.2)+' < Y < '+format(current.high-.2)+' m':'仅在区间内显示楼层';
+  for(const k of ['x','y','z'])$(k).value=point[k];
+  $('result').textContent=f?'估算 '+f:'未判定楼层';$('result').classList.toggle('none',!f);
+  $('note').textContent=chosen?chosen.name:matching.length?'高度在留白区或不支持的楼层。':'这个位置没有可用的楼层规则。';
+  press($('whole'),whole);press($('near'),!whole);repaint();
+}
+function select(zone){
+  region=zone;$('name').textContent=zone.name;$('status').textContent=zone.added?'本次新增':'';
+  for(const el of $('list').querySelectorAll('button'))el.setAttribute('aria-current',String(+el.dataset.index===zone.i));
+}
+function choose(zone){
+  select(zone);whole=false;
+  point={...pointFor(zone),y:mid(zone.bands[0])};update();
+}
+function switchMap(id){
+  map=squadMaps[id-1]||squadMaps[6];$('maps').value=String(map.id);
+  $('search').value='';$('added').checked=false;
+  $('gap').textContent=gaps[map.id];$('mobileGap').textContent=gaps[map.id];
+  const rows=zones[map.id-1];list();choose(rows[first[map.id]]||rows[0]);
+  const active=$('list').querySelector('[aria-current=true]');
+  if(active){
+    const nav=$('list');nav.scrollTop=0;nav.scrollLeft=0;
+    const rect=active.getBoundingClientRect(),box=nav.getBoundingClientRect();
+    if(rect.bottom>box.bottom)nav.scrollTop=rect.top-box.top-8;
+    if(rect.right>box.right)nav.scrollLeft=rect.left-box.left-8;
+  }
+}
+function pending(title,message){
+  $('result').textContent=title;$('result').classList.add('none');$('note').textContent=message;
+  $('limits').textContent='';
+  for(const el of $('levels').children)press(el,false);
+}
+function probe(p){
+  const [l,r,b,t]=map.bounds;
+  if(!([p.x,p.y,p.z].every(Number.isFinite)&&p.x>=l-.11&&p.x<=r+.11&&p.z>=b-.11&&p.z<=t+.11&&Math.abs(p.y)<=3276.6)){
+    pending('坐标超出范围','请核对选图和 X、Y、Z 顺序。');return;
+  }
+  point=p;
+  const f=TacticalMap.floorAt(map,point);
+  const hits=zones[map.id-1].filter(z=>inZone(z,p.x,p.z));
+  // A click at the wrong elevation still exposes the floors at the new X/Z.
+  // Preserve the user's Y until they explicitly choose another level.
+  const area=({box:[a,b,c,d]})=>(b-a)*(d-c);
+  hits.sort((a,b)=>area(a)-area(b));
+  const match=hits.find(z=>z.bands.some(b=>b.label===f&&p.y>b.low+.20000001&&p.y<b.high-.20000001))
+      ||(hits.includes(region)?region:hits[0]);
+  if(match&&match!==region){
+    if(!visible.includes(match)){$('search').value='';$('added').checked=false;list()}
+    select(match);
+    const el=$('list').querySelector('[aria-current=true]');
+    if(el)el.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  update();
+}
+for(const m of squadMaps)$('maps').add(new Option(m.name,m.id));
+$('overall').textContent=squadMaps.length+' 张图 · '+floorAtlas.length+' 个区域 · '+floorAtlas.reduce((n,z)=>n+z.bands.length,0)+' 个区间';
+$('maps').onchange=()=>switchMap(+$('maps').value);
+$('search').oninput=$('added').onchange=()=>{
+  list();
+  if(visible.length&&!visible.includes(region))choose(visible[0]);
+};
+$('fields').oninput=()=>pending('待核对','按回车或点“核对坐标”查看新位置。');
+$('fields').onsubmit=e=>{e.preventDefault();probe({x:field('x'),y:field('y'),z:field('z')})};
+function zoom(all){whole=all;press($('whole'),whole);press($('near'),!whole);render()}
+$('near').onclick=()=>zoom(false);
+$('whole').onclick=()=>zoom(true);
+$('reset').onclick=()=>choose(region);
+canvas.onclick=e=>{
+  if(!toWorld)return;
+  const pos=canvas.getBoundingClientRect();
+  const p=toWorld(e.clientX-pos.left,e.clientY-pos.top);
+  probe({...p,y:Number.isFinite(field('y'))?field('y'):point.y});
+};
+new ResizeObserver(repaint).observe(canvas);
+function deepLink(){switchMap(Number(location.hash.slice(1))||7)}
+window.addEventListener('hashchange',deepLink);
+deepLink();
+</script>
+</body>
+</html>

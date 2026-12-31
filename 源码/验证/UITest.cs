@@ -40,6 +40,19 @@ namespace Squad {
         }
         await TestCondition(Data.Json(probes)+".every(([n,x,y,z,f])=>TacticalMap.floorAt(squadMaps[n-1],{x,y,z})===f)",
             probes.Count+" floor probes agree in native and WebView at thresholds and midpoints");
+        await TestCondition(@"[[1,46.5,2.2,-72.6,''],[1,46.5,2.2,-72.5,'1楼'],[4,144.5,-43.8,122.2,''],
+            [6,119.8,4.9,289.3,''],[6,-22.6,10.7,-65.6,''],[6,-22.6,10.7,-65.5,'3楼'],
+            [12,6.4,1.1,9.3,''],[13,-.1,14.2,90.1,''],[13,-.1,14.2,-90.6,''],[13,-.1,14.2,-90.5,'-2层']]
+            .every(([n,x,y,z,f])=>TacticalMap.floorAt(squadMaps[n-1],{x,y,z})===f)",
+            "edge tolerance is stable at 10 and 20 cm in the browser");
+        await TestCondition(@"(()=>{
+            const expected={3:['1楼','2楼','2楼'],6:['车库','2楼','3楼'],7:['1楼','2楼','屋顶'],
+                11:['主层','主层','主层'],12:['','1楼','2楼']};
+            return squadMaps.every(map=>{
+                const tags=TacticalMap.samplePoints(map).map(([x,y,z])=>TacticalMap.floorAt(map,{x,y,z}));
+                return tags.length===3&&tags[2]&&(!expected[map.id]||tags.join('|')===expected[map.id].join('|'));
+            });
+        })()","new local previews include tall buildings, roof, terminal and the valve room");
         await TestCondition(@"(()=>{
             const chart=squadMaps[0],now=performance.now(),points=TacticalMap.samplePoints(chart).map(([x,y,z,yaw],i)=>
                 ({x,y,z,yaw,id:i+1,nick:'P'+i,stamp:now-[400,2200,6300][i]}));
@@ -980,7 +993,7 @@ namespace Squad {
             await TestCondition("!$('emptyReport').hidden&&feed.length===0","startup shows no synthetic screenshots");
             Check(Text=="战术数据链 TACLINK","TACLINK desktop title");
             var info=FileVersionInfo.GetVersionInfo(Application.ExecutablePath);
-            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.5.0","EXE metadata credits LONGXB");
+            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.6.0","EXE metadata credits LONGXB");
             await TestCondition("$('productName').textContent.includes('TACLINK')&&$('productName').textContent.includes('战术数据链')&&document.title==='战术数据链 TACLINK'&&document.querySelector('meta[name=author]').content==='LONGXB'","visible product branding and author");
             await Snap("main-native");
             await CheckTeamSetup();
@@ -1034,6 +1047,13 @@ namespace Squad {
             await TestCondition("$('tmParsing').textContent.includes('15.3')&&$('tmParsing').textContent.includes('海关 · 估算 3楼')","native parser and offline floor sample");
             await JS("$('tmParseMap').value='3';$('tmParseMap').dispatchEvent(new Event('change'));$('tmParse').click()");
             await TestCondition("$('tmParsing').textContent.includes('森林 · 未判定楼层')","no false label or stale estimate after changing validation map");
+            foreach(var m in Data.Maps){
+                string id=m.id.ToString();
+                await JS("$('tmParseMap').value='"+id+"';$('tmParseMap').dispatchEvent(new Event('change'));$('tmFill').click();$('tmParse').click()");
+                await TestCondition("(()=>{const m=squadMaps["+id+"-1],[x,y,z]=TacticalMap.samplePoints(m)[2],f=TacticalMap.floorAt(m,{x,y,z});return Boolean(f)&&$('tmParseMap').value==='"+id+"'&&$('tmParsing').textContent.includes(m.name+' · 估算 '+f)})()",
+                    "map-specific filename validated in native application "+id);
+            }
+            Check(link.Map==1&&uploader==null&&directory=="","offline map examples leave the room and upload state unchanged");
             await JS("squadUI.send('start',{key:10,interval:2,heading:false,confirmed:false})");
             await TestCondition("$('tmStatus').textContent.includes('确认')","no implicit consent");
             Check(uploader==null,"no screenshot after missing consent");

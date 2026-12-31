@@ -18,10 +18,14 @@ namespace Squad {
             public double[][] rings{get;set;}
             public Band[] bands{get;set;}
 
+            // Treat a rounded 0.1 m edge as outside even when the subtraction
+            // differs by a few ULPs. Use the same tolerance in map.js.
+            const double Edge=.10000001;
+            const double EdgeSquared=Edge*Edge;
             // Points directly on an outline are ambiguous at wire precision.
             // Reject such edges even if they belong to an inner courtyard.
             internal bool Contains(double x,double z){
-                if(!(x>box[0]+.1&&x<box[1]-.1&&z>box[2]+.1&&z<box[3]-.1))return false;
+                if(!(x>box[0]+Edge&&x<box[1]-Edge&&z>box[2]+Edge&&z<box[3]-Edge))return false;
                 if(rings==null)return true;
                 bool inside=false;
                 foreach(double[] ring in rings){
@@ -30,12 +34,12 @@ namespace Squad {
                         double ax=ring[j],az=ring[j+1],bx=ring[i],bz=ring[i+1];
                         double dx=bx-ax,dz=bz-az;
                         if((az>z)!=(bz>z)&&x<ax+dx*(z-az)/dz)inside=!inside;
-                        if(x<Math.Min(ax,bx)-.1||x>Math.Max(ax,bx)+.1||
-                           z<Math.Min(az,bz)-.1||z>Math.Max(az,bz)+.1)continue;
+                        if(x<Math.Min(ax,bx)-Edge||x>Math.Max(ax,bx)+Edge||
+                           z<Math.Min(az,bz)-Edge||z>Math.Max(az,bz)+Edge)continue;
                         double length=dx*dx+dz*dz;
                         double t=length==0?0:Math.Max(0,Math.Min(1,((x-ax)*dx+(z-az)*dz)/length));
                         double ex=x-ax-t*dx,ez=z-az-t*dz;
-                        if(ex*ex+ez*ez<=.010000001)return false;
+                        if(ex*ex+ez*ez<=EdgeSquared)return false;
                     }
                 }
                 return inside;

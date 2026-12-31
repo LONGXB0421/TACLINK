@@ -4,18 +4,20 @@ const TacticalMap=(()=>{
  function color(id,mine){return id===mine?colors[1]:colors[id===1?mine:id]||'#c9e7eb'}
  // Keep the map's real X/Z. The painted view may be mirrored or rotated.
  const zones=squadMaps.map(m=>typeof floorAtlas==='undefined'?[]:floorAtlas.filter(z=>z.map===m.id));
+ // Coordinate differences of exactly 0.1 m remain outside at wire precision.
+ const edge=.10000001,edgeSquared=edge*edge;
  function contains(zone,x,z){
    const [l,r,b,t]=zone.box;
-   if(!(x>l+.1&&x<r-.1&&z>b+.1&&z<t-.1))return false;
+   if(!(x>l+edge&&x<r-edge&&z>b+edge&&z<t-edge))return false;
    if(!zone.rings)return true;
    let inside=false;
    for(const a of zone.rings){
      for(let i=0,j=a.length-2;i<a.length;j=i,i+=2){
        const ax=a[j],az=a[j+1],bx=a[i],bz=a[i+1],dx=bx-ax,dz=bz-az;
        if((az>z)!==(bz>z)&&x<ax+dx*(z-az)/dz)inside=!inside;
-       if(x<Math.min(ax,bx)-.1||x>Math.max(ax,bx)+.1||z<Math.min(az,bz)-.1||z>Math.max(az,bz)+.1)continue;
+       if(x<Math.min(ax,bx)-edge||x>Math.max(ax,bx)+edge||z<Math.min(az,bz)-edge||z>Math.max(az,bz)+edge)continue;
        const len=dx*dx+dz*dz,t=len===0?0:clamp(((x-ax)*dx+(z-az)*dz)/len,0,1);
-       if((x-ax-t*dx)**2+(z-az-t*dz)**2<=.010000001)return false;
+       if((x-ax-t*dx)**2+(z-az-t*dz)**2<=edgeSquared)return false;
      }
    }
    return inside;
@@ -149,17 +151,22 @@ const TacticalMap=(()=>{
  const examples={
    1:[[203,.9,123,335],[230,3.9,151,253],[177,6.8,158,120]],
    2:[[-52,22.3,46,140],[-9,28.2,-34,280],[67.5,37.6,41,45]],
+   3:[[-507,16.9,-390,315],[-510,20.2,-386,205],[-539,20.1,-204,90]],
    4:[[-323,-2.7,-81,218],[-229,.1,-93,80],[-165,3,-82,30]],
    5:[[-134,-2.1,-13,260],[-167,.5,35,176],[-157,-8.2,72,320]],
-   6:[[-67,6,59.3,220],[-168,7.1,230,135],[-186,3.7,229,25]],
+   6:[[211,0.2,406.7,60],[272.7,7.4,378.9,125],[224.3,10.4,400.6,260]],
+   7:[[40,6.5,-647,142],[32.7,9.6,-647.5,288],[37.3,15.7,-653.4,38]],
    8:[[-20,-1.5,44,18],[-19,1.4,-48,50],[29,9.1,36.5,264]],
    9:[[-17,30.7,58,265],[107,13.5,50,79],[120.1,25.4,149.4,20]],
    10:[[-165,5.2,-349,79],[-180,1.4,-310,210],[-250,5.1,-327,355]],
+   11:[[266,-58.7,-215,28],[285,-58.7,-246,187],[273.8,-58.7,-270.4,290]],
+   12:[[-10.6,2.2,-27.4,15],[2.7,2.1,-31.7,147],[-7.7,5.2,-32.5,304]],
    13:[[-7.7,27.5,42.4,72],[7.7,24.8,32.2,122],[10.5,16.8,25.6,260]]
  };
  function samplePoints(map){
     if(examples[map.id])return examples[map.id];
-    return map.sample.map((i,j)=>{const [,x,z]=map.pts[i];return [x,[31.6,34,31.4][j],z,[35,204,289][j]]});
+    // Never make up a camera elevation for a new map.
+    return map.sample.map((i,j)=>{const [,x,z]=map.pts[i];return [x,NaN,z,[35,204,289][j]]});
  }
  // Reserve enough room for all three digits. Only the time text changes on a tick.
  const stamps=new WeakMap();
@@ -434,5 +441,5 @@ const TacticalMap=(()=>{
    font(11);label(meters+' m',21+len,y-2,'#a2b7af');
    label((small?map.name+'  ':'首层平面 · ')+'+Z '+map.axes[1],width-13,y-2,'#9fb6ad','right');
  }
- return {draw,supply,tickAges,floorAt,screenSize,color,listLocation,sample,samplePoints,oriented,orientPoint};
+ return {draw,supply,tickAges,floorAt,contains,screenSize,color,listLocation,sample,samplePoints,oriented,orientPoint};
 })();

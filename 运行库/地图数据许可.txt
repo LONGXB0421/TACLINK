@@ -17,6 +17,12 @@ EFTarkov 普通地图
 迷宫  https://www.eftarkov.com/map/6733700029c367a3d40b02af
 破冰船  https://www.eftarkov.com/map/69af492a4819ea4ba10a69c5
 
+3D 分层核对
+Redpred《塔科夫 3D 物资地图》 https://github.com/Redpred/tarkov-loot-map
+自动剖切候选的生成说明 https://github.com/Redpred/tarkov-loot-map/blob/main/scripts/build-building-cut-seeds.mjs
+来源和权利声明 https://github.com/Redpred/tarkov-loot-map/blob/main/NOTICE
+仅用于核对楼层的相对高度与分布。TACLINK 未打包该项目的模型、贴图、网站程序、剖切表或游戏文件。该项目的许可不替代第三方素材的权利声明。
+
 tarkov.dev
 地图边界及楼层分区、高度元数据参考 https://github.com/the-hideout/tarkov-dev/blob/c8d6b092b3d5ce984eada66be4f48d8e52358668/src/data/maps.json
 门锁等位置参考 https://json.tarkov.dev/endpoints

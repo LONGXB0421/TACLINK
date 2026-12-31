@@ -109,7 +109,7 @@ namespace Squad {
                 switch(op){
                     case "ready":{
                         var prefs=Preferences.Load();
-                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.5",folder=directory,preferences=prefs,nickname=Preferences.Nickname()});
+                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.6",folder=directory,preferences=prefs,nickname=Preferences.Nickname()});
                         DescribeTarget("");PreparedWords.Prepare(prefs,listener!=null);break;
                     }
                     // A read-only request for one local chart. No file paths or room messages.

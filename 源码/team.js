@@ -3,7 +3,7 @@
  const native=!!bridge;
  let roomState=null,enabled=false,running=false,waiting=false,inDemo=false,view='report',folder='',currentInvite='',mode='create',mapView=true,near=true,quick=false;
  let positions=new Map(),cachedRoster=null,demoStarted=0,validationArea=0;
- const sample='2026-09-04[18-33]_177.00, 6.80, 158.00_-0.03307, -0.13322, 0.00384, -0.99053_21.87 (0).png';
+ let filledExample=null;
  const isConnected=()=>!!roomState;
  const members=()=>inDemo?[{id:1,name:'我',enabled:true},{id:2,name:'阿澈',enabled:true},{id:3,name:'大熊',enabled:true}]:roomState?.members||[];
  const area=()=>squadMaps[(inDemo?+$('tmExampleMap').value:roomState?.map||1)-1];
@@ -276,11 +276,20 @@
    if(running)send('stop');else send('start',{key:+$('tmKey').value,interval:+$('tmGap').value,heading:$('tmYaw').checked,acceptRefresh,onDemand:demandOnly(),confirmed:$('tmBound').checked});
  };
  $('tmFilename').oninput=$('tmParseMap').onchange=()=>status('',false,'tmParsing');
- $('tmFill').onclick=()=>{$('tmParseMap').value='1';$('tmFilename').value=sample;status('',false,'tmParsing')};
+ $('tmFill').onclick=()=>{
+   const map=squadMaps[+$('tmParseMap').value-1];
+   const [x,y,z]=TacticalMap.samplePoints(map)[2];
+   if(!Number.isFinite(y)){status('本图暂无楼层示例。',true,'tmParsing');return}
+   const xyz=[x,y,z].map(v=>v.toFixed(2)).join(', ');
+   const text='2026-09-04[18-33]_'+xyz+'_-0.03307, -0.13322, 0.00384, -0.99053_21.87 (0).png';
+   filledExample={text,x,y,z};
+   $('tmFilename').value=text;
+   status('',false,'tmParsing');
+ };
  $('tmParse').onclick=()=>{
    const text=$('tmFilename').value.trim();
    if(native)send('checkName',{text});
-   else if(text===sample)receive({kind:'parsed',x:177,y:6.8,z:158,yaw:15.3222});
+   else if(text===filledExample?.text)receive({kind:'parsed',...filledExample,yaw:15.3222});
    else status('请在同一桌面软件中验证其他文件名。',true,'tmParsing');
  };
  // Route selection is local. TURN details never enter invitations, room messages or preferences.
