@@ -18,7 +18,7 @@ EFTarkov 普通地图
 破冰船  https://www.eftarkov.com/map/69af492a4819ea4ba10a69c5
 
 tarkov.dev
-地图边界参考 https://github.com/the-hideout/tarkov-dev/blob/c8d6b092b3d5ce984eada66be4f48d8e52358668/src/data/maps.json
+地图边界及楼层分区、高度元数据参考 https://github.com/the-hideout/tarkov-dev/blob/c8d6b092b3d5ce984eada66be4f48d8e52358668/src/data/maps.json
 门锁等位置参考 https://json.tarkov.dev/endpoints
 数据处理和限制见源码中的《地图校准.md》。以下许可对应所引用的 tarkov.dev 项目元数据，不涵盖 EFTarkov 参考图。
 

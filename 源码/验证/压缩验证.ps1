@@ -4,7 +4,7 @@ $root=[IO.Path]::GetFullPath($OutputDir)
 if(Test-Path -LiteralPath $root){throw '请指定空白的新验证目录'}
 $versions=[ordered]@{}
 if($LegacySource){$versions['v1.3.3']=(Resolve-Path -LiteralPath $LegacySource).ProviderPath}
-$versions['v1.3.4']=Split-Path -Parent $PSScriptRoot
+$versions['v1.3.5']=Split-Path -Parent $PSScriptRoot
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sdk=Join-Path $env:WINDIR 'System32\WinMetadata'
 $fx=Split-Path -Parent $csc
@@ -25,7 +25,7 @@ foreach($tag in $versions.Keys){
     Write-Output $result
 }
 if($LegacySource){
-    $cases=Get-ChildItem -LiteralPath "$root\v1.3.4" -Filter '*.jpg' -File
+    $cases=Get-ChildItem -LiteralPath "$root\v1.3.5" -Filter '*.jpg' -File
     if($cases.Count -ne 12){throw '缺少压缩样本'}
     foreach($file in $cases){
         $old=Get-FileHash -LiteralPath (Join-Path "$root\v1.3.3" $file.Name)

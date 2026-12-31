@@ -10,6 +10,7 @@ $env:TEMP2=$tempFolder
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $flags=@('/nologo','/codepage:65001','/platform:x64','/optimize+','/nowarn:0649','/define:APP_TESTS','/r:System.Web.Extensions.dll','/r:System.Security.dll',"/resource:$src\locations.json,maps")
 $flags+="/resource:$src\地图\图例.json,terrainPalette"
+$flags+="/resource:$src\地图\楼层.json,floorAtlas"
 foreach($id in 1..13){
     $shape=Join-Path $src ('地图\{0:00}.json' -f $id)
     $flags+="/resource:$shape,terrain$id"
@@ -47,11 +48,11 @@ try{
     & (Join-Path $src '打包语音.ps1') -Target "$lib\Voice.zip"
     $oldFlags=$flags
     $flags+=@('/r:System.IO.Compression.dll',"/win32manifest:$src\应用清单.manifest","/resource:$src\voice-models.json,voiceManifest","/resource:$src\普通话读音.txt,mandarin","/resource:$lib\Voice.zip,voiceBundle")
-    $voice=@("VoiceNative","VoiceAssets","VoiceEngine","VoiceModel","Preferences","Position","Microphones","ReportPacket","Overlay","TeamMap","SpeechTrigger")|ForEach-Object {"$src\$_.cs"}
+    $voice=@("VoiceNative","VoiceAssets","VoiceEngine","VoiceModel","Preferences","Position","Microphones","ReportPacket","Overlay","TeamMap","FloorGuide","SpeechTrigger")|ForEach-Object {"$src\$_.cs"}
     Invoke-SquadCheck 'MicTest' $voice
     $flags=$oldFlags
-    Invoke-SquadCheck 'TeamTest' ($base+@("$src\Overlay.cs","$src\TeamMap.cs"))
-    Invoke-SquadCheck 'MediaTest' ($base+@("$src\Overlay.cs","$src\TeamMap.cs","$src\FrameGrab.cs"))
+    Invoke-SquadCheck 'TeamTest' ($base+@("$src\Overlay.cs","$src\TeamMap.cs","$src\FloorGuide.cs"))
+    Invoke-SquadCheck 'MediaTest' ($base+@("$src\Overlay.cs","$src\TeamMap.cs","$src\FloorGuide.cs","$src\FrameGrab.cs"))
     & $csc @flags /target:winexe "/out:$tempFolder\GrabTest.exe" "$PSScriptRoot\GrabTest.cs" "$src\WindowIdentity.cs" "$src\FrameGrab.cs" "$src\ReportPacket.cs"
     if($LASTEXITCODE -ne 0){throw '窗口采集验证编译失败'}
     Invoke-WindowCheck 'GrabTest.exe' 'grab-test.txt' 'packet valid True'

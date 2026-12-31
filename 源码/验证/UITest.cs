@@ -23,6 +23,55 @@ namespace Squad {
         throw new Exception(note+" "+last+" "+await web.ExecuteScriptAsync("document.body?.innerText?.slice(0,650)"));
     }
     async Task JS(string expr){await web.ExecuteScriptAsync(expr);}
+    async Task CheckFloorView(){
+        // Compare both implementations using original camera coordinates. The
+        // WebView does not receive calculated floors from a network peer.
+        var probes=new System.Collections.Generic.List<object>();
+        foreach(var m in Data.Maps)foreach(var zone in FloorGuide.Areas(m.id)){
+            var b=zone.box;
+            bool done=false;
+            for(int i=0;i<31&&!done;i++)for(int j=0;j<31&&!done;j++){
+                double x=b[0]+(b[1]-b[0])*(i+.5)/31,z=b[2]+(b[3]-b[2])*(j+.5)/31;
+                if(!zone.Contains(x,z))continue;
+                foreach(var band in zone.bands)foreach(double y in new[]{band.low,band.low+.2,(band.low+band.high)/2,band.high-.2,band.high})
+                    probes.Add(new object[]{m.id,x,y,z,FloorGuide.At(m.id,x,y,z)});
+                done=true;
+            }
+        }
+        await TestCondition(Data.Json(probes)+".every(([n,x,y,z,f])=>TacticalMap.floorAt(squadMaps[n-1],{x,y,z})===f)",
+            probes.Count+" floor probes agree in native and WebView at thresholds and midpoints");
+        await TestCondition(@"(()=>{
+            const chart=squadMaps[0],now=performance.now(),points=TacticalMap.samplePoints(chart).map(([x,y,z,yaw],i)=>
+                ({x,y,z,yaw,id:i+1,nick:'P'+i,stamp:now-[400,2200,6300][i]}));
+            const map=document.createElement('canvas'),g=map.getContext('2d');
+            const calls=[],draw=g.fillText.bind(g);
+            g.fillText=(s,x,y,...a)=>{
+                const {a:sx,d:sy,e,f}=g.getTransform();
+                calls.push({s,x:x*sx+e,y:y*sy+f});draw(s,x,y,...a);
+            };
+            TacticalMap.draw(map,chart,points,1,true,true,{width:544,height:306,ratio:1.25,now});
+            const item=s=>calls.find(c=>c.s===s),ages=['0秒前','2秒前','6秒前'];
+            if(calls.filter(c=>c.s.endsWith('秒前')).length!==3||calls.some(c=>/[↑↓]\d|\d+\s*m.*[↑↓]/.test(c.s)))return false;
+            if(item('1楼')||!points.every((p,i)=>{
+                const dot=item(String(p.id)),left=item(p.id+'楼'),right=item(ages[i]);
+                const name=item(i?'P'+i:'我');
+                return dot&&name&&name.y<dot.y&&Math.abs(name.x-dot.x)<2&&right&&(!i||left&&left.x<dot.x&&Math.abs(left.y-dot.y)<2)&&
+                    right.x>dot.x&&Math.abs(right.y-dot.y)<2;
+            }))return false;
+            calls.length=0;
+            if(!TacticalMap.tickAges(map,points,now+3700)||!item('10秒前')||calls.some(c=>!c.s.endsWith('秒前')))return false;
+            calls.length=0;
+            if(!TacticalMap.tickAges(map,points,now+3700)||calls.length)return false;
+            return !TacticalMap.tickAges(map,points,now);
+        })()","left floor, right seconds, no outside tag, partial ticks and sample reset at 125 percent DPI");
+        await TestCondition("$('tmRoster').hidden&&!$('tmCanvas').hidden","map panel contains no roster below the chart");
+        await JS("$('tmListMode').click()");
+        await TestCondition(@"Array.from($('tmRoster').querySelectorAll('b'),v=>v.dataset.floor).join('|')==='|2楼|3楼'",
+            "main roster estimated levels match the dorm sample");
+        await TestCondition(@"!$('tmRoster').hidden&&$('tmRoster').classList.contains('with-floors')&&$('tmCanvas').hidden&&!/[↑↓]|\d+\s*m|\bY\s/.test($('tmRoster').textContent)","list mode shows a left floor column without distance or elevation");
+        await Snap("taclink-floor-list-view");
+        await JS("$('tmMapMode').click()");
+    }
     async Task Snap(string name){
         await Task.Delay(130);
         using(var stream=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name+".png")))
@@ -583,8 +632,9 @@ namespace Squad {
                     directory=here.DirectoryName;Publish(new{kind="folder",folder=directory});
                     await TestCondition("$('tmDir').textContent.includes('fix-')","simulated original screenshot directory selected");
                     await JS("$('tmBound').click();$('tmStart').click()");
+                    await JS("$('tmListMode').click()");
                     await TestCondition("$('tmTimer').textContent==='仅按需'&&$('tmDemand').disabled&&$('tmRespond').disabled&&$('tmRoster').textContent.includes('等待更新')","demand uploader locks permissions and resets receive-only label");
-                    await JS("$('reportTab').click();$('voiceStart').checked=true;$('liveToggle').click()");
+                    await JS("$('tmMapMode').click();$('reportTab').click();$('voiceStart').checked=true;$('liveToggle').click()");
                     await TestCondition("$('micState').textContent==='正在监听'&&$('tmMicStatus').textContent.includes('共用')","shared report and position listener active");
                     Check(!positionMic&&streams()==before+2&&reporting&&uploader!=null&&here.Count==0,"one recognition stream for both commands");
                     int remoteCount=there.Count;
@@ -840,11 +890,12 @@ namespace Squad {
         await JS("$('atlasHome').click();$('atlasPrev').click();$('atlasClose').click()");
         await TestCondition("$('atlasMap').value==='13'&&$('atlasHome').textContent==='100%'&&$('netMap').value==='1'&&!squadUI.teamOpen()","atlas independent from room and capture");
         await JS("$('tmExample').click();window.fakeKey=(k='F6',type='keydown',repeat=false)=>document.body.dispatchEvent(new KeyboardEvent(type,{key:k,code:k,bubbles:true,repeat}));window.fakeTap=(k='F6')=>{fakeKey(k);fakeKey(k,'keyup')};fakeKey();fakeKey('F6','keydown',true);fakeKey('F6','keyup')");
-        await TestCondition("!$('tmQuick').hidden&&$('tmSmall').width>100&&!$('tmCanvas').hidden","one tap opens preview, ignores repeat and stays through release");
+        await TestCondition("!$('tmQuick').hidden&&$('tmSmall').width>100&&$('tmQuickText').hidden&&$('tmQuick').offsetHeight===$('tmSmall').offsetHeight&&!$('tmCanvas').hidden","one tap opens preview, ignores repeat and stays through release");
         await Snap("taclink-team");
         await JS("fakeTap()");
         await TestCondition("$('tmQuick').hidden","second tap hides preview");
         await Snap("taclink-team-view");
+        await CheckFloorView();
         await JS("$('tmGesture').value='hold';$('tmGesture').dispatchEvent(new Event('change'));fakeKey()");
         await TestCondition("!$('tmQuick').hidden","hold preview opens");
         await JS("fakeKey('F6','keyup');$('tmBind').click();fakeTap('F8')");
@@ -929,7 +980,7 @@ namespace Squad {
             await TestCondition("!$('emptyReport').hidden&&feed.length===0","startup shows no synthetic screenshots");
             Check(Text=="战术数据链 TACLINK","TACLINK desktop title");
             var info=FileVersionInfo.GetVersionInfo(Application.ExecutablePath);
-            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.4.0","EXE metadata credits LONGXB");
+            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.5.0","EXE metadata credits LONGXB");
             await TestCondition("$('productName').textContent.includes('TACLINK')&&$('productName').textContent.includes('战术数据链')&&document.title==='战术数据链 TACLINK'&&document.querySelector('meta[name=author]').content==='LONGXB'","visible product branding and author");
             await Snap("main-native");
             await CheckTeamSetup();
@@ -980,7 +1031,9 @@ namespace Squad {
             Check(link.Enabled&&allow&&uploader==null&&directory=="","receive-only idle");
             CheckTeamHotkey(false);
             await JS("$('tmFill').click();$('tmParse').click()");
-            await TestCondition("$('tmParsing').textContent.includes('15.3')","native parser");
+            await TestCondition("$('tmParsing').textContent.includes('15.3')&&$('tmParsing').textContent.includes('海关 · 估算 3楼')","native parser and offline floor sample");
+            await JS("$('tmParseMap').value='3';$('tmParseMap').dispatchEvent(new Event('change'));$('tmParse').click()");
+            await TestCondition("$('tmParsing').textContent.includes('森林 · 未判定楼层')","no false label or stale estimate after changing validation map");
             await JS("squadUI.send('start',{key:10,interval:2,heading:false,confirmed:false})");
             await TestCondition("$('tmStatus').textContent.includes('确认')","no implicit consent");
             Check(uploader==null,"no screenshot after missing consent");
@@ -1027,7 +1080,7 @@ namespace Squad {
               var fix=new Fix{X=10,Y=7,Z=90,Yaw=240};
               bool sent=await Task.Run(()=>peer.Offer(fix,1,1,160,false,()=>true));
               Check(sent,"position sent to report room");
-              await TestCondition("!$('tmCanvas').hidden&&$('tmCount').textContent.includes('1 / 2')&&$('tmRoster').textContent.includes('秒前')","only coords drawn in same app");
+              await TestCondition("!$('tmCanvas').hidden&&$('tmCount').textContent.includes('1 / 2')&&$('tmRoster').hidden&&squadUI.renderMini().players.length===1","only coords drawn in same app");
               Check(mapOverlay.Count==1&&shots.Count==1&&uploader==null&&reporting,"separate state for image and point");
             CheckTeamHotkey(true);
               await Snap("team-native");

@@ -77,12 +77,14 @@
  function teamDims(w,h,size,count){
     const bw=Math.min(w-12,Math.max(272,Math.floor(w*size/100)),Math.max(272,Math.floor(h*1.3)));
     const row=clamp(Math.floor(bw/16),23,38);
-    const bh=Math.min(h-12,(app.mapMode()&&count?Math.floor(bw*9/16):0)+Math.max(1,count)*row+8);
+    const bh=Math.min(h-12,app.mapMode()&&count?Math.max(192,Math.floor(bw*9/16)):Math.max(1,count)*row+8);
     return {w,h,bw,bh,row,dx:w-bw,dy:h-bh};
  }
  function positionQuick(count){
     const q=$('tmQuick'),w=innerWidth,h=innerHeight;
-    q.style.width=teamDims(w,h,team.teamSize,count).bw+'px';
+    const dims=teamDims(w,h,team.teamSize,count);
+    q.style.width=dims.bw+'px';
+    $('tmSmall').style.height=dims.bh+'px';
     q.style.opacity=team.teamOpacity/100;
     const box={w,dx:w-q.offsetWidth,dy:h-q.offsetHeight};
     const pos=team.teamCorner==='free'?{x:team.teamX,y:team.teamY}:anchor(team.teamCorner,box);
@@ -125,7 +127,7 @@
      const ghost=$('placeReportGhost'),a=tile.getBoundingClientRect(),b=ghost.getBoundingClientRect();
      const overlap=a.right>b.left&&a.left<b.right&&a.top<b.bottom&&a.bottom>b.top;
      ghost.classList.toggle('conflict',overlap);
-     txt('placeHelp',overlap?'两窗重叠时，队友位置会临时让开报点图。空间不足时等报点图收起再恢复。':'三人示意，实际高度随人数变化。虚线框表示普通报点图，两个浮窗分别保存位置。');
+     txt('placeHelp',overlap?'两窗重叠时，队友位置会临时让开报点图。空间不足时等报点图收起再恢复。':'三人示意。地图尺寸固定，列表高度随人数变化。虚线框为报点图，两窗分别保存位置。');
    }
    for(const b of document.querySelectorAll('[data-preset]'))b.setAttribute('aria-pressed',String(chosenPreset===b.dataset.preset));
  }

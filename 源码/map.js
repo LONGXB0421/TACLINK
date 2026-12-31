@@ -2,21 +2,50 @@
 const TacticalMap=(()=>{
  const colors=['','#ffda70','#82e1bd','#8cc9ff','#efa6fd','#ff957d'];
  function color(id,mine){return id===mine?colors[1]:colors[id===1?mine:id]||'#c9e7eb'}
- const compact=n=>Math.round(n*10)/10;
- function positionLabel(point,area){
-   if(!area.pts.length)return 'X '+compact(point.x)+' · Z '+compact(point.z);
-   const spots=area.pts.map(([name,x,z])=>({name,d:Math.hypot(x-point.x,z-point.z)})).sort((a,b)=>a.d-b.d);
-   const item=spots[0];
-   return item.name+' · '+Math.round(item.d)+' m';
+ // Keep the map's real X/Z. The painted view may be mirrored or rotated.
+ const zones=squadMaps.map(m=>typeof floorAtlas==='undefined'?[]:floorAtlas.filter(z=>z.map===m.id));
+ function contains(zone,x,z){
+   const [l,r,b,t]=zone.box;
+   if(!(x>l+.1&&x<r-.1&&z>b+.1&&z<t-.1))return false;
+   if(!zone.rings)return true;
+   let inside=false;
+   for(const a of zone.rings){
+     for(let i=0,j=a.length-2;i<a.length;j=i,i+=2){
+       const ax=a[j],az=a[j+1],bx=a[i],bz=a[i+1],dx=bx-ax,dz=bz-az;
+       if((az>z)!==(bz>z)&&x<ax+dx*(z-az)/dz)inside=!inside;
+       if(x<Math.min(ax,bx)-.1||x>Math.max(ax,bx)+.1||z<Math.min(az,bz)-.1||z>Math.max(az,bz)+.1)continue;
+       const len=dx*dx+dz*dz,t=len===0?0:clamp(((x-ax)*dx+(z-az)*dz)/len,0,1);
+       if((x-ax-t*dx)**2+(z-az-t*dz)**2<=.010000001)return false;
+     }
+   }
+   return inside;
  }
- function relative(p,mine){
-   if(!mine)return 'Y '+compact(p.y)+' m';
-   const x=p.x-mine.x,z=p.z-mine.z,y=p.y-mine.y,dist=Math.hypot(x,z);
-   const height=Math.abs(y)<1?'':(y>0?' ↑':' ↓')+Math.round(Math.abs(y))+' m';
-   if(mine.yaw==null||dist<1)return Math.round(dist)+' m'+height;
+ function floorAt(map,{x,y,z}){
+   if(!map||!zones[map.id-1])return '';
+   const [l,r,b,t]=map.bounds;
+   if(!(x>=l-.11&&x<=r+.11&&z>=b-.11&&z<=t+.11))return '';
+   let found='';
+   for(const zone of zones[map.id-1]){
+     if(!contains(zone,x,z))continue;
+     for(const band of zone.bands){
+       if(!(y>band.low+.20000001&&y<band.high-.20000001))continue;
+       if(found&&found!==band.label)return '';
+       found=band.label;
+     }
+   }
+   return found;
+ }
+ function listLocation(p,mine,map){
+   let best=Infinity,label='';
+   for(const [name,x,z] of map.pts){
+     const score=(x-p.x)**2+(z-p.z)**2;
+     if(score<best){label=name;best=score}
+   }
+   if(mine?.yaw==null)return label;
+   const x=p.x-mine.x,z=p.z-mine.z;
+   if(x*x+z*z<1)return label;
    const theta=(Math.atan2(x,z)*180/Math.PI-mine.yaw+360)%360;
-   const hour=Math.round(theta/30)%12||12;
-   return hour+' 点 · '+Math.round(dist)+' m'+height;
+   return (Math.round(theta/30)%12||12)+' 点 · '+label;
  }
  // Positive turns are clockwise on the screen. Network and distance calculations
  // retain the game's unmodified X/Z. Cache only transformed static artwork.
@@ -117,28 +146,129 @@ const TacticalMap=(()=>{
    }
    return result;
  }
+ const examples={
+   1:[[203,.9,123,335],[230,3.9,151,253],[177,6.8,158,120]],
+   2:[[-52,22.3,46,140],[-9,28.2,-34,280],[67.5,37.6,41,45]],
+   4:[[-323,-2.7,-81,218],[-229,.1,-93,80],[-165,3,-82,30]],
+   5:[[-134,-2.1,-13,260],[-167,.5,35,176],[-157,-8.2,72,320]],
+   6:[[-67,6,59.3,220],[-168,7.1,230,135],[-186,3.7,229,25]],
+   8:[[-20,-1.5,44,18],[-19,1.4,-48,50],[29,9.1,36.5,264]],
+   9:[[-17,30.7,58,265],[107,13.5,50,79],[120.1,25.4,149.4,20]],
+   10:[[-165,5.2,-349,79],[-180,1.4,-310,210],[-250,5.1,-327,355]],
+   13:[[-7.7,27.5,42.4,72],[7.7,24.8,32.2,122],[10.5,16.8,25.6,260]]
+ };
  function samplePoints(map){
-    if(map.id===1)return [[203,0.9,123,335],[230,3.9,151,253],[177,6.8,158,120]];
+    if(examples[map.id])return examples[map.id];
     return map.sample.map((i,j)=>{const [,x,z]=map.pts[i];return [x,[31.6,34,31.4][j],z,[35,204,289][j]]});
+ }
+ // Reserve enough room for all three digits. Only the time text changes on a tick.
+ const stamps=new WeakMap();
+ const tagWidth=(s,px)=>Math.ceil(5+[...s].reduce((w,c)=>w+(c.charCodeAt(0)<128 ? .60 : 1)*px,0));
+ function placePin(p,x,y,r,px,width,bottom,boxes){
+   const h=Math.ceil(px*1.42),fw=p.floor?tagWidth(p.floor,px):0,tw=tagWidth('179秒前',px);
+   const angle=(p.yaw||0)*Math.PI/180;
+   const ax=p.yaw==null?0:Math.sin(angle)*(r+11),ay=p.yaw==null?0:-Math.cos(angle)*(r+11);
+   const rg=Math.ceil(Math.max(r+3,ax+2)),lg=Math.ceil(Math.max(r+3,-ax+2));
+   const halfName=Math.ceil(px*2.9),l=Math.max(fw+lg,halfName),right=tw+rg;
+   const u=Math.ceil(Math.max(r+3,-ay+2))+h+1,b=Math.ceil(Math.max(r+3,ay+2));
+   const dx=clamp(Math.round(x),l+2,width-right-2),dy=clamp(Math.round(y),u+2,bottom-b-1);
+   const xs=[dx],ys=[dy];
+   for(const [ox,oy,ow,oh] of boxes){xs.push(ox+ow+l,ox-right);ys.push(oy+oh+u,oy-b)}
+   let sx=dx,sy=dy,best=Infinity;
+   for(const tx of xs){
+     if(tx<l+2||tx>width-right-2)continue;
+     for(const ty of ys){
+       if(ty<u+2||ty>bottom-b-1)continue;
+       const cost=(tx-dx)**2+(ty-dy)**2;
+       if(cost>=best||boxes.some(([ox,oy,ow,oh])=>tx-l<ox+ow&&tx+right>ox&&ty-u<oy+oh&&ty+b>oy))continue;
+       best=cost;sx=tx;sy=ty;
+     }
+     if(!best)break;
+   }
+   const box=[sx-l,sy-u,l+right,u+b],top=sy-Math.floor(h/2);
+   return {...p,ax:x,ay:y,sx,sy,box,caption:[sx-halfName,sy-u,2*halfName,h],level:[sx-lg-fw,top,fw,h],clock:[sx+rg,top,tw,h]};
+ }
+ function fitCrowd(pins,width,bottom,top=0){
+   let collision=false,far=0;
+   for(let i=0;i<pins.length;i++){
+     const p=pins[i],[x,y,w,h]=p.box;
+     for(let j=0;j<i;j++){
+       const [a,b,c,d]=pins[j].box;
+       if(x<a+c&&y<b+d&&x+w>a&&y+h>b)collision=true;
+     }
+     if(y<top&&(x<110||x+w>width-146))collision=true;
+     far=Math.max(far,(p.sx-p.ax)**2+(p.sy-p.ay)**2);
+   }
+   if(!collision&&far<10000)return;
+   const rows=Math.ceil(pins.length/2);
+   const choices=pins.map(p=>Array.from({length:rows*2},(_,k)=>{
+     const [x,y,w,h]=p.box;
+     const l=Math.floor(width*(k%2)/2)+2,r=Math.floor(width*(k%2+1)/2)-2;
+     const u=top+Math.floor((bottom-top)*(k>>1)/rows)+1,b=top+Math.floor((bottom-top)*((k>>1)+1)/rows)-1;
+     if(w>r-l||h>b-u)return null;
+     const dx=clamp(Math.round(p.ax)-p.sx,l-x,r-x-w),dy=clamp(Math.round(p.ay)-p.sy,u-y,b-y-h);
+     return {dx,dy,cost:(p.sx+dx-p.ax)**2+(p.sy+dy-p.ay)**2};
+   }));
+   let best=collision?Infinity:far,solution=null;
+   const trial=[];
+   function assign(i,used,score){
+     if(i===pins.length){solution=trial.slice();best=score;return}
+     for(let k=0;k<rows*2;k++){
+       const option=choices[i][k];
+       if(!option||used&(1<<k))continue;
+       const next=Math.max(score,option.cost);
+       if(next>=best)continue;
+       trial[i]=option;assign(i+1,used|(1<<k),next);
+     }
+   }
+   assign(0,0,0);
+   if(solution)pins.forEach((p,i)=>{
+     const {dx,dy}=solution[i];p.sx+=dx;p.sy+=dy;
+     for(const rect of [p.box,p.caption,p.level,p.clock]){rect[0]+=dx;rect[1]+=dy}
+   });
+ }
+ function chip(g,text,x,y,w,h,size,ink,bold,ratio){
+   // Full device pixels prevent dark seams when an elapsed label is redrawn at fractional DPI.
+   const sx=Math.round(x*ratio)/ratio,sy=Math.round(y*ratio)/ratio;
+   g.fillStyle='#071216';g.fillRect(sx,sy,Math.round((x+w)*ratio)/ratio-sx,Math.round((y+h)*ratio)/ratio-sy);
+   g.font=(bold?'600 ':'')+size+'px "Microsoft YaHei UI",sans-serif';
+   g.textAlign='center';g.textBaseline='middle';g.fillStyle=ink;
+   g.fillText(text,x+w/2,y+h/2,w-3);
+ }
+ function tickAges(canvas,players,now=performance.now()){
+   const last=stamps.get(canvas);
+   if(!last||last.pins.length!==players.length)return false;
+   const {pins,ratio,size}=last;
+   let g=null;
+   for(let i=0;i<pins.length;i++){
+     const pin=pins[i],seconds=Math.max(0,Math.floor((now-players[i].stamp)/1000));
+     if(pin.seconds===seconds)continue;
+     const text=seconds+'秒前',tw=tagWidth(text,size);
+     // When a fresh point shortens an old label, restore the covered pixels.
+     if(pin.seconds!=null&&String(pin.seconds).length>String(seconds).length){if(g)g.restore();return false}
+     if(!g){g=canvas.getContext('2d');g.save();g.setTransform(ratio,0,0,ratio,0,0)}
+     const [x,y,,h]=pin.clock;
+     chip(g,text,x,y,tw,h,size,seconds>=15?'#aab9b4':'#eff7f4',false,ratio);
+     pin.seconds=seconds;
+   }
+   if(g)g.restore();
+   return true;
  }
  function sample(canvas,w,h,row,includeMap){
    canvas.width=w;canvas.height=h;
    const g=canvas.getContext('2d'),m=squadMaps[0],names=['我','阿澈','大熊'];
    const now=performance.now();
-   const ps=samplePoints(m).map(([x,y,z,yaw],i)=>({x,y,z,yaw,id:i+1,nick:names[i],stamp:now-[0,2000,6000][i]}));
+   const ps=samplePoints(m).map(([x,y,z,yaw],i)=>({x,y,z,yaw,id:i+1,nick:names[i],floor:floorAt(m,{x,y,z}),stamp:now-[0,2000,6000][i]}));
    g.fillStyle='#0e1715';g.fillRect(0,0,w,h);
-   const dh=includeMap?Math.max(0,h-3*row-8):0;
-   if(dh>=60){
-     const img=document.createElement('canvas');
-     draw(img,m,ps,1,window.squadUI.nearMode(),true,{width:w,height:dh,ratio:1});
-     g.drawImage(img,0,0);
+   if(includeMap){
+     draw(canvas,m,ps,1,window.squadUI.nearMode(),true,{width:w,height:h,ratio:1,now});return;
    }
    g.font='600 '+Math.round(row*.54)+'px "Microsoft YaHei UI",sans-serif';g.textBaseline='middle';
    ps.forEach((p,i)=>{
-     const y=dh+4+row*(i+.5);
+     const y=4+row*(i+.5);
      g.fillStyle=color(i+1,1);g.textAlign='left';
-     g.fillText((i+1)+'  '+p.nick,10,y);
-     g.fillStyle='#e1ebe5';g.fillText(i?relative(p,ps[0]):positionLabel(p,m),w*.31,y,w*.43);
+     g.fillText((p.floor?p.floor+'  ':'')+(i+1)+'  '+p.nick,10,y,w*.31-15);
+     g.fillStyle='#e1ebe5';g.fillText(listLocation(p,ps[0],m),w*.34,y,w*.4);
      g.textAlign='right';g.fillStyle='#acbcb6';g.fillText([0,2,6][i]+'秒前',w-10,y);
    });
  }
@@ -152,7 +282,8 @@ const TacticalMap=(()=>{
  function draw(canvas,map,players,mine,near,small=false,viewport={}){
    const {width,height,ratio}=viewport.width?viewport:screenSize(canvas);
    if(width<40||height<40||!map)return;
-   map=oriented(map);players=players.map(p=>orientPoint(p,map));
+   const world=map,renderAt=viewport.now??performance.now();
+   map=oriented(map);players=players.map(p=>orientPoint(p.floor==null?{...p,floor:floorAt(world,p)}:p,map));
    if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){
     canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
    }
@@ -189,36 +320,21 @@ const TacticalMap=(()=>{
    const occupied=small||viewport.atlas?[]:[[0,0,110,46],[width-146,0,148,54]];
    occupied.push([0,height-31,width,31]);
    const overlaps=(x,y,w,h)=>occupied.some(([ox,oy,ow,oh])=>x<ox+ow&&x+w>ox&&y<oy+oh&&y+h>oy);
-   const dots=[];
+   const dots=[],pinSize=width<270?10:small?clamp(width/40,11.5,15):Math.min(14,width/24);
+   const radius=small?clamp(width/51,8.5,13):11;
+   // Reserve the scale, toolbar and each entire player badge before placing map labels.
+   const boxes=small||viewport.atlas?[]:occupied.slice(0,2);
    for(const p of players){
-     const ax=px(p.x),ay=pz(p.z);let sx=ax,sy=ay;
-     for(let i=0;i<24&&dots.some(o=>Math.hypot(o.sx-sx,o.sy-sy)<23);i++){
-       const a=i*Math.PI/4,d=25*(1+Math.floor(i/8));
-       sx=clamp(ax+Math.cos(a)*d,14,width-14);sy=clamp(ay+Math.sin(a)*d,14,height-29);
-     }
-     if(sx!==ax||sy!==ay)path(ax,ay,sx,sy,color(p.id,mine)+'ba',1.4);
-     dots.push({...p,sx,sy});
+     const x=px(p.x),y=pz(p.z),pin=placePin(p,x,y,radius,pinSize,width,height-(small?23:31),boxes);
+     dots.push(pin);boxes.push(pin.box);
    }
-   for(let p of dots){
-     occupied.push([p.sx-14,p.sy-14,28,28]);
-     if(p.yaw!=null){
-       const turn=p.yaw*Math.PI/180;
-       occupied.push([p.sx+17*Math.sin(turn)-6,p.sy-17*Math.cos(turn)-6,12,12]);
+   fitCrowd(dots,width,height-(small?23:31),small||viewport.atlas?0:54);
+   for(const pin of dots){
+     const {ax:x,ay:y,id}=pin;
+     const [l,t,w,h]=pin.box;occupied.push([l-2,t-2,w+4,h+4]);
+     if(Math.abs(pin.sx-x)>1||Math.abs(pin.sy-y)>1){
+       const ink=color(id,mine);path(x,y,pin.sx,pin.sy,ink+'bc',1.4);circle(x,y,2.3,ink,'#081217',1.2);
      }
-   }
-   const names=[];
-   if(!small)for(let p of dots){
-     const ink=color(p.id,mine),t=p.id===mine?'我':p.nick;
-     const title=t.length>(small?4:7)?t.slice(0,small?3:6)+'…':t;
-     font(small?11:13,true);const tw=g.measureText(title).width+10;
-     const out=p.sx<width/2?-tw-19:19,back=p.sx<width/2?19:-tw-19;
-     const candidates=[[out,-10],[back,-10],[-tw/2,19],[-tw/2,-39],[19,18],[-tw-19,18],[19,-40],[-tw-19,-40]];
-     let rect=null;
-     for(const [dx,dy] of candidates){
-       const x=Math.round(p.sx+dx),y=Math.round(p.sy+dy);
-       if(x>2&&y>1&&x+tw<width-1&&y<height-21&&!overlaps(x,y,tw,20)){rect=[x,y,tw,20];occupied.push(rect);break}
-     }
-     if(rect)names.push({rect,p,title,ink});
    }
    const labelSize=small?clamp(Math.round(width/40),11,15):width>740?14:13;
    const target=map.pts[viewport.spot],marks=target?[target,...map.pts.filter(p=>p!==target)]:map.pts;
@@ -250,6 +366,10 @@ const TacticalMap=(()=>{
        }
      }
      opt.push([sx,sy-(focused?24:16)],[sx,sy+(focused?24:16)],[sx+w/2+10,sy],[sx-w/2-10,sy]);
+     if(side&&near){
+       const centre=clamp(sx+Math.sign(side)*(w/2+29),w/2+6,width-w/2-6);
+       for(const shift of [-48,48,-72,72])opt.push([centre,sy+shift]);
+     }
      for(const [x,y] of opt){
        const x1=x-w/2;
        if(x1<4||y<pad||x1+w>width-4||y+pad>height||overlaps(x1-4,y-pad,w+8,pad*2))continue;
@@ -271,18 +391,11 @@ const TacticalMap=(()=>{
      canvas.dataset.markCount=String(count);
      canvas.dataset.focus=viewport.hits.some(o=>o.index===viewport.spot)?String(viewport.spot):'';
    }
-   for(const {rect:[x,y,w],p,title,ink} of names){
-     const old=performance.now()-p.stamp>=15000;
-     g.globalAlpha=old?.78:1;
-     path(p.sx,p.sy,x+w/2,y+10,ink+'90');
-     g.fillStyle='#0b1211f7';g.fillRect(x,y,w,20);font(small?11:13,true);label(title,x+w/2,y+10,ink,'center');
-     g.globalAlpha=1;
-   }
    for(const p of dots){
      const x=p.sx,y=p.sy,ink=color(p.id,mine);
-     const old=performance.now()-p.stamp>=15000;
+     const old=renderAt-p.stamp>=15000;
      g.save();g.translate(x,y);g.globalAlpha=old?.68:1;
-     const r=small?clamp(width/51,8.5,13):11;
+     const r=radius;
      if(p.yaw!=null){
        g.save();
        g.rotate(p.yaw*Math.PI/180);
@@ -298,11 +411,28 @@ const TacticalMap=(()=>{
      font(Math.round(r*1.32),true);g.fillStyle='#071415';g.textAlign='center';g.fillText(String(p.id),0,0);
      g.restore();
    }
+   for(const pin of dots){
+     const ink=renderAt-pin.stamp>=15000?'#aab9b4':color(pin.id,mine);
+     const [,cy,maxWidth,ch]=pin.caption;
+     font(pinSize,true);
+     const name=pin.id===mine?'我':pin.nick||'队友';
+     let title=name;
+     if(g.measureText(title).width>maxWidth-5){
+       const chars=[...name];
+       do{chars.pop();title=chars.join('')+'…'}while(chars.length&&g.measureText(title).width>maxWidth-5);
+     }
+     const cw=Math.min(maxWidth,Math.ceil(g.measureText(title).width)+5);
+     chip(g,title,pin.sx-cw/2,cy,cw,ch,pinSize,ink,true,ratio);
+     if(!pin.floor)continue;
+     const [x,y,w,h]=pin.level;
+     chip(g,pin.floor,x,y,w,h,pinSize,ink,true,ratio);
+   }
+   stamps.set(canvas,{pins:dots,ratio,size:pinSize});tickAges(canvas,players,renderAt);
    const meters=space(small?28:50),len=meters*scale;
    const y=height-14;
    path(14,y,14+len,y,'#a2b7af',1.5);path(14,y-5,14,y+1,'#a2b7af');path(14+len,y-5,14+len,y+1,'#a2b7af');
    font(11);label(meters+' m',21+len,y-2,'#a2b7af');
    label((small?map.name+'  ':'首层平面 · ')+'+Z '+map.axes[1],width-13,y-2,'#9fb6ad','right');
  }
- return {draw,supply,screenSize,color,positionLabel,relative,sample,samplePoints,oriented,orientPoint};
+ return {draw,supply,tickAges,floorAt,screenSize,color,listLocation,sample,samplePoints,oriented,orientPoint};
 })();

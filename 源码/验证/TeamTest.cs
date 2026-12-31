@@ -8,7 +8,7 @@ namespace Squad {
     class TeamTest {
         static readonly string Output=Environment.GetEnvironmentVariable("TEMP2")??AppDomain.CurrentDomain.BaseDirectory;
         static void Check(bool pass,string label){
-            if(!pass)throw new Exception(label);
+            if(!pass){Console.Error.WriteLine("FAIL "+label);throw new Exception(label);}
             Console.WriteLine("PASS "+label);
         }
         static double X(object[] p){return Convert.ToDouble(p[1]);}
@@ -35,6 +35,11 @@ namespace Squad {
             };
             double[][] two={new[]{233.55,159.70},new[]{230.64,138.67},new[]{227.88,135.61},
                 new[]{231.09,159.44},new[]{230.10,134.91},new[]{225.52,138.37}};
+            double[] high={3.8,6.8,6.8,6.8,.8,3.8,3.8,6.8,.8,6.9,3.9,.8,3.8,3.9};
+            int[] rooms={2,3,3,3,1,2,2,3,1,3,2,1,2,2};
+            Check(Enumerable.Range(0,three.Length).All(i=>FloorGuide.At(1,three[i][0],high[i],three[i][1])==rooms[i]+"楼")&&
+                Enumerable.Range(0,two.Length).All(i=>FloorGuide.At(1,two[i][0],i==1?3.9:.9,two[i][1])==(i==1?"2楼":"1楼")),
+                "20 customs lock heights matched in both buildings");
             var shapes=Rings(MapView.For(1),"structure").Select(a=>a.Select(v=>-v).ToArray()).ToArray();
             var left=shapes.Single(d=>Inside(d,230.5,147.6));var right=shapes.Single(d=>Inside(d,176.9,165.4));
             Check(left!=right&&right.Length>=12&&!Inside(right,193,154)&&Inside(right,193,176),"three-storey wing and open notch");
@@ -80,18 +85,89 @@ namespace Squad {
                 Check(Math.Abs(x-point[3])<.04&&Math.Abs(y-point[4])<.04,"world to chart control point "+view.Info.name);
             }
         }
+        static void FloorChecks(){
+            var all=Data.Maps.SelectMany(m=>FloorGuide.Areas(m.id)).ToArray();
+            Check(all.Select(a=>a.map).Distinct().Count()==9&&all.All(a=>a.box.Length==4&&
+                a.box[0]<a.box[1]&&a.box[2]<a.box[3]&&a.bands.Length>0&&
+                a.bands.All(b=>b.high-b.low>.4&&b.label.Length>0&&b.label.Length<=3)&&
+                (a.rings==null||a.rings.All(r=>r.Length>=6&&r.Length%2==0))),
+                "floor data structure and compact labels for nine maps");
+            foreach(var region in all){
+                var b=region.box;bool hit=false;
+                for(int i=0;i<31&&!hit;i++)for(int j=0;j<31&&!hit;j++){
+                    double x=b[0]+(b[1]-b[0])*(i+.5)/31,z=b[2]+(b[3]-b[2])*(j+.5)/31;
+                    if(!region.Contains(x,z))continue;
+                    hit=region.bands.All(band=>FloorGuide.At(region.map,x,(band.low+band.high)*.5,z)==band.label);
+                }
+                if(!hit)throw new Exception("unreachable floor zone "+region.name);
+            }
+            Check(true,all.Length+" floor regions and "+all.Sum(a=>a.bands.Length)+" reachable height bands");
+            double[,] resort={
+                {-323.6,-2.7,-80.0,1},{-189.2,-2.7,-85.5,1},{-333.8,-2.7,-80.0,1},{-157.4,-2.7,-85.5,1},
+                {-285.8,3.0,-92.9,3},{-229.6,0.1,-92.9,2},{-142.6,3.0,-79.9,3},{-229.2,3.0,-100.2,3},
+                {-165.5,0.1,-84.5,2},{-303.4,3.0,-81.5,3},{-285.8,0.1,-92.9,2},{-166.7,0.1,-80.9,2},
+                {-313.9,3.0,-84.5,3},{-179.4,0.1,-80.9,2},{-351.9,0.1,-84.5,2},{-357.3,3.0,-79.9,3},
+                {-318.0,3.0,-84.5,3},{-294.4,3.0,-92.9,3},{-323.4,3.0,-80.9,3},{-216.9,3.0,-92.9,3},
+                {-343.4,0.1,-84.5,2},{-142.6,0.2,-79.9,2},{-174,0.1,-84.5,2},{-221.1,0.1,-92.9,2},
+                {-161.3,0.1,-84.5,2},{-170.8,0.1,-80.9,2},{-281.7,0.1,-92.9,2}
+            };
+            Check(Enumerable.Range(0,resort.GetLength(0)).All(i=>FloorGuide.At(4,resort[i,0],resort[i,1],resort[i,2])==resort[i,3]+"楼"),
+                "27 resort east and west wing lock elevations");
+            Check(FloorGuide.At(1,177,.8,158)=="1楼"&&FloorGuide.At(1,177,3.8,158)=="2楼"&&
+                FloorGuide.At(1,177,6.8,158)=="3楼"&&FloorGuide.At(1,230,6.8,151)==""&&
+                FloorGuide.At(1,230,3.9,151)=="2楼","different levels and separate dorm contours");
+            Check(new[]{2.5,2.7,2.9,5.7,6.2,6.5,6.7,9.5}.All(y=>FloorGuide.At(1,177,y,158)=="")&&
+                FloorGuide.At(1,203,.9,123)==""&&FloorGuide.At(1,205,4,150)==""&&FloorGuide.At(1,193,6.8,154)==""&&
+                FloorGuide.At(4,-250,3,-86)==""&&FloorGuide.At(4,-197,-6,-80)=="地下",
+                "no guess in yards, open notches, stairs, conflicting bands or roofs");
+            Check(FloorGuide.At(2,20,22,-60)=="车库"&&FloorGuide.At(2,20,28,-60)=="2楼"&&
+                FloorGuide.At(2,20,37.5,-60)=="3楼"&&FloorGuide.At(2,-204,22,-353)=="",
+                "mall follows the existing garage and storey numbering");
+            Check(FloorGuide.At(5,-134,-2.1,-12)=="2楼"&&FloorGuide.At(5,-170,-2.4,34)=="2楼"&&
+                FloorGuide.At(5,-167,.5,34)=="3楼"&&FloorGuide.At(5,-157,-8.2,72)=="地下"&&
+                FloorGuide.At(5,-2,23.4,174)=="2楼"&&FloorGuide.At(6,-168,7.1,230)=="2楼",
+                "reserve unrotated zones, bunker, dome and streets building");
+            Check(FloorGuide.At(8,29,9.1,36)=="3楼"&&FloorGuide.At(8,-20,-1.5,44)=="地道"&&
+                FloorGuide.At(9,107,13.5,50.6)=="车库"&&FloorGuide.At(9,-18,30.7,58.5)=="2楼"&&
+                FloorGuide.At(9,120.1,25.4,149.4)=="1楼"&&FloorGuide.At(9,58.2,24.5,172.4)=="1楼",
+                "factory tiers and four ground zero locks");
+            Check(FloorGuide.At(10,-160,-4,-355)=="技术层"&&FloorGuide.At(10,-160,1.4,-355)=="1楼"&&
+                FloorGuide.At(10,-160,5.2,-355)=="2楼"&&FloorGuide.At(13,-7.7,27.5,42.4)=="3层"&&
+                FloorGuide.At(13,0,11,20)==""&&FloorGuide.At(13,0,38,20)=="",
+                "lab technical level and ambiguous or closed icebreaker decks");
+            Check(new[]{0,3,7,11,12,14}.All(id=>FloorGuide.At(id,1,3,4)=="")&&
+                FloorGuide.At(1,double.NaN,4,148)==""&&FloorGuide.At(1,230,double.NaN,148)==""&&
+                FloorGuide.At(8,-9000,1,0)=="","invalid and unsupported locations have no tag");
+            var layer=Roster(1);
+            foreach(bool yaw in new[]{false,true}){
+                var bytes=new Fix{X=177,Y=6.8,Z=158,Yaw=25}.Encode(1,1,130,555,yaw);
+                bytes[1]=2;
+                var dto=Fix.Unwrap(bytes);
+                Check(bytes.Length==(yaw?16:14)&&layer.Update(dto,50000,true)&&layer.FloorForTest(2)=="3楼"&&
+                    !Data.Json(dto).Contains("floor"),"floor is display-only on "+bytes.Length+" byte packet");
+            }
+            layer.RoomChanged();
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            int matches=0;
+            for(int i=0;i<50000;i++)if(FloorGuide.At(1,177,6.8,158)=="3楼")matches++;
+            timer.Stop();
+            Check(matches==50000,"repeatable position inference");
+            Console.WriteLine("METRIC floor lookup 50000 calls {0:F2} ms",timer.Elapsed.TotalMilliseconds);
+        }
         static void MeasureOverlay(){
             var roster=Roster(1);
             Add(roster,1,1,203,.9,123,335,400);Add(roster,2,1,230,3.9,151,253,2260);Add(roster,3,1,177,6.8,158,120,6300);
-            using(var bmp=new Bitmap(460,350))
+            var bounds=new OverlaySettings().TeamDestination(new Rectangle(0,0,1920,1080),3,Rectangle.Empty);
+            using(var bmp=new Bitmap(bounds.Width,bounds.Height))
             using(var g=Graphics.FromImage(bmp)){
                 var watch=new System.Diagnostics.Stopwatch();var samples=new List<double>();
                 for(int pass=0;pass<2;pass++){
-                    samples.Clear();
+                    samples.Clear();long now=50000;
                     for(int i=0;i<=30;i++){
                         if(pass!=0)Add(roster,1,1,203+i*.3,.9,123+i*.5,335,400);
+                        if(i>0)now=pass==0?roster.NextChange(now):50000+100*i;
                         watch.Restart();
-                        roster.Draw(g,bmp.Size,50000+100*i,true,true);
+                        roster.Draw(g,bmp.Size,now,true,true);
                         watch.Stop();if(i>0)samples.Add(watch.Elapsed.TotalMilliseconds);
                     }
                     samples.Sort();
@@ -110,7 +186,7 @@ namespace Squad {
             return t.Update(new{kind="point",id=id,map=m,epoch=1,x=x,y=y,z=z,yaw=yaw,age=age},50000,true);
         }
         static void Render(TeamLayer team,int width,bool map,bool near,string name){
-            int height=(map&&team.Count>0?width*9/16:0)+Math.Max(team.Count,1)*OverlaySettings.TeamRow(width)+8;
+            int height=map&&team.Count>0?OverlaySettings.ChartHeight(width):Math.Max(team.Count,1)*OverlaySettings.TeamRow(width)+8;
             using(var bmp=new Bitmap(width,height))
             using(var g=Graphics.FromImage(bmp)){
                 team.Draw(g,bmp.Size,50000,map,near);
@@ -152,6 +228,85 @@ namespace Squad {
             }
             Check(checks==143,"143 fresh vs cached pixel comparisons on 13 maps");
         }
+        static void ClockChecks(){
+            int cases=0;
+            foreach(bool map in new[]{false,true})foreach(int w in new[]{272,308,460,544,760}){
+                var layer=Roster(1);
+                for(int n=1;n<=3;n++)Add(layer,n,1,n==1?203:n==2?230:177,n==1?.9:n==2?3.9:6.8,n==1?123:n==2?151:158,n*42,173*n);
+                foreach(int at in new[]{0,482,830,9750,9850,14250,14680,15160,99200,99750,153700,179100,200,9999,1}){
+                    var cached=Raster(layer,w,50000+at,map,true);
+                    var fresh=Roster(1);
+                    for(int n=1;n<=3;n++)Add(fresh,n,1,n==1?203:n==2?230:177,n==1?.9:n==2?3.9:6.8,n==1?123:n==2?151:158,n*42,173*n);
+                    var full=Raster(fresh,w,50000+at,map,true);fresh.RoomChanged();
+                    if(!cached.SequenceEqual(full)){
+                        Console.Error.WriteLine("Clock mismatch width={0} map={1} time={2}",w,map,at);
+                        throw new Exception("clock pixels differ");
+                    }
+                    cases++;
+                }
+                layer.RoomChanged();
+            }
+            Check(cases==150,"150 clock and reset pixel comparisons at five widths in list and map modes");
+        }
+        static void PinChecks(){
+            var t=Roster(1);
+            Add(t,1,1,203,.9,123,335,400);Add(t,2,1,230,3.9,151,253,2260);Add(t,3,1,177,6.8,158,120,6300);
+            var screen=new Rectangle(0,0,1920,1080);
+            var mapConfig=new OverlaySettings{MiniMap=true,TeamSize=24};
+            Check(Enumerable.Range(1,5).All(n=>mapConfig.TeamDestination(screen,n,Rectangle.Empty).Height==258),
+                "one through five players share the same chart-only 460 by 258 viewport");
+            var first=Raster(t,544,50000,true,true);var pins=t.PinsForTest;
+            Check(pins[0].floor.Width==0&&pins[1].floor.Width>0&&pins[2].floor.Width>0&&
+                pins.All(p=>p.clock.Left>p.centre.X&&p.floor.Right<p.centre.X&&p.caption.Bottom<p.centre.Y)&&pins.All(p=>!p.Shifted),
+                "names above, floor | marker | seconds, no lower list or shift in the three person sample");
+            var nine=Raster(t,544,53699,true,true);var next=Raster(t,544,53700,true,true);
+            Check(!nine.SequenceEqual(next)&&ReferenceEquals(pins,t.PinsForTest),
+                "9 to 10 seconds does not rebuild the map or shift badges");
+            var last=Raster(t,544,143699,true,true);pins=t.PinsForTest;
+            var hundred=Raster(t,544,143700,true,true);
+            Check(!last.SequenceEqual(hundred)&&ReferenceEquals(pins,t.PinsForTest),
+                "99 to 100 seconds changes text inside cached layout");
+            Add(t,3,1,177,3.8,158,120,6300);var downstairs=Raster(t,544,50000,true,true);
+            Check(!first.SequenceEqual(downstairs)&&t.FloorForTest(3)=="2楼","vertical-only movement repaints level");
+            Add(t,3,1,177,6.8,158,120,6300);
+            Raster(t,1460,50000,true,true);
+            Check(first.SequenceEqual(Raster(t,544,50000,true,true)),"full size to cached preview restores original scale and clocks");
+            t.RoomChanged();
+            var crowded=Roster(1);
+            for(int i=1;i<=5;i++)Add(crowded,i,1,177,i==1?.9:i%2==0?3.9:6.8,158,72*i,35900*i);
+            Render(crowded,272,true,true,"taclink-floor-crowd");
+            Render(crowded,460,true,true,"taclink-floor-stack");
+            Render(crowded,272,false,false,"taclink-floor-list");
+            crowded.RoomChanged();
+            var random=new Random(23167);
+            int cases=0;
+            foreach(int w in new[]{272,280,308,320,360,375,460,544,760}){
+                float radius=Math.Max(8.5f,Math.Min(13,w/51f)),size=Math.Max(11.5f,Math.Min(15,w/40f));
+                int bottom=OverlaySettings.ChartHeight(w)-(int)Math.Ceiling(Math.Max(11,Math.Min(15,w/42f))*1.5f)-4;
+                for(int n=0;n<2000;n++){
+                    var layout=new TeamLayer.Pin[5];
+                    float cx=(float)random.NextDouble()*w,cy=(float)random.NextDouble()*bottom;
+                    for(int i=0;i<layout.Length;i++){
+                        var sample=new TeamLayer.Coordinate{yaw=random.Next(360),floor=n%4==0?"技术层":(i+1)+"楼"};
+                        float x=n%3==0?cx:n%3==1?cx+random.Next(-21,22):random.Next(w);
+                        float y=n%3==0?cy:n%3==1?cy+random.Next(-31,32):random.Next(bottom);
+                        layout[i]=TeamLayer.PlacePin(sample,new PointF(x,y),layout,i,radius,size,w,bottom);
+                    }
+                    TeamLayer.FitCrowd(layout,w,bottom);
+                    for(int i=0;i<layout.Length;i++){
+                        var pin=layout[i];var box=pin.box;
+                        if(box.Left<0||box.Top<0||box.Right>w||box.Bottom>bottom||
+                           pin.floor.Right>=pin.centre.X||pin.clock.Left<=pin.centre.X||
+                           !box.Contains(pin.clock)||!box.Contains(pin.floor)||!box.Contains(pin.caption)||pin.caption.Bottom>=pin.centre.Y)
+                            throw new Exception("pin clipped "+w+" "+n);
+                        for(int j=0;j<i;j++)if(box.IntersectsWith(layout[j].box))
+                            throw new Exception("pin collision "+w+" "+n);
+                    }
+                    cases++;
+                }
+            }
+            Check(cases==18000,"18000 five-person compact, overlapping and edge cases");
+        }
         static void DrawSamples(){
             var t=Roster(1);Render(t,272,true,true,"waiting");
             Add(t,1,1,203,.9,123,335,400);Add(t,2,1,230,3.9,151,253,2260);Add(t,3,1,177,6.8,158,120,6300);
@@ -186,6 +341,7 @@ namespace Squad {
                     Rectangle board=s.Destination(area,large);
                     Rectangle team=s.TeamDestination(area,count,board);
                     if(team.IsEmpty||!area.Contains(team)||board.IntersectsWith(team))throw new Exception("collision "+area+" "+board+" "+team+" "+corner);
+                    if(map&&count>0&&team.Height!=OverlaySettings.ChartHeight(team.Width))throw new Exception("roster height in map mode");
                     if(count==0&&team.Height>50)throw new Exception("empty team too tall");
                     if(corner=="free"){
                         var plain=s.TeamDestination(area,count,Rectangle.Empty);
@@ -224,7 +380,7 @@ namespace Squad {
                 }
             }
             Check(true,"screen projection preserves distance and rotates headings consistently for 13 maps");
-            Dorms();Landmarks();CheckLayouts();DrawSamples();MeasureOverlay();CheckCache();
+            Dorms();Landmarks();FloorChecks();CheckLayouts();DrawSamples();PinChecks();MeasureOverlay();CheckCache();ClockChecks();
         }
     }
 }

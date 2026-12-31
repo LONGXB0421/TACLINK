@@ -5,7 +5,7 @@ $root=[IO.Path]::GetFullPath($OutputDir)
 if(Test-Path -LiteralPath $root){throw '需要不存在的临时输出目录'}
 $versions=[ordered]@{}
 if($LegacySource){$versions['v1.3.1']=(Resolve-Path -LiteralPath $LegacySource).ProviderPath}
-$versions['v1.3.4']=Split-Path -Parent $PSScriptRoot
+$versions['v1.3.5']=Split-Path -Parent $PSScriptRoot
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 [void][IO.Directory]::CreateDirectory($root)
 foreach($version in $versions.Keys){
@@ -33,7 +33,7 @@ for($i=1;$i -le $Rounds;$i++){
         $row=[pscustomobject]@{Version=$version;Round=$i;ReportMs=[int]$Matches[1];PositionMs=[int]$Matches[2];BeforeRelease=($Matches[3] -eq 'True');Bytes=[int]$Matches[4]}
         $rows+=$row
         Write-Output "$version #$i $metric"
-        if($version -eq 'v1.3.4' -and !$row.BeforeRelease){throw '正常队友没有在慢链路恢复前完成收图和位置确认'}
+        if($version -eq 'v1.3.5' -and !$row.BeforeRelease){throw '正常队友没有在慢链路恢复前完成收图和位置确认'}
     }
 }
 $rows|Export-Csv -LiteralPath "$root\measurements.csv" -Encoding utf8 -NoTypeInformation

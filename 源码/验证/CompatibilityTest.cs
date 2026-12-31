@@ -38,7 +38,9 @@ namespace Squad {
                 peer.OnReceipt=(id,n)=>{if(id==40&&n==1)Interlocked.Increment(ref receipt);};
                 peer.Start();peer.SetReporting(true);peer.SetEnabled(true);
                 Wait(()=>image==1&&peer.Detail,"guest image");
-#if REFRESH_TEST
+#if REFRESH_PAIR
+                if(!peer.SupportsRefresh)throw new Exception("refresh capability lost in mixed room");
+#elif REFRESH_TEST
                 if(peer.SupportsRefresh||peer.RequestRefresh()||peer.WatchRefresh(()=>{},peer.Map,peer.Epoch)!=0)
                     throw new Exception("old host must not receive refresh commands");
 #endif
@@ -78,7 +80,9 @@ namespace Squad {
                     try{
                         child.StandardInput.WriteLine(room.Invite);child.StandardInput.Close();
                         Wait(()=>ready==1&&peer.Detail,"two members ready");
-#if REFRESH_TEST
+#if REFRESH_PAIR
+                        if(!peer.SupportsRefresh||!peer.RequestRefresh())throw new Exception("mixed host refresh");
+#elif REFRESH_TEST
                         if(!peer.SupportsRefresh||!peer.RequestRefresh())throw new Exception("new host refresh");
                         Wait(()=>remoteListeners==0,"old guest ignored for refresh");
 #endif
@@ -99,7 +103,7 @@ namespace Squad {
             try{
                 if(args.Length!=1)return 2;
                 if(args[0]=="--guest")return Guest();
-                if(args[0]!="v1.3.3.exe"&&args[0]!="v1.3.4.exe")return 2;
+                if(args[0]!="v1.3.3.exe"&&args[0]!="v1.3.4.exe"&&args[0]!="v1.3.5.exe")return 2;
                 return Host(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,args[0]));
             }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         }

@@ -2,8 +2,8 @@
  const bridge=window.chrome?.webview||null;
  const native=!!bridge;
  let roomState=null,enabled=false,running=false,waiting=false,inDemo=false,view='report',folder='',currentInvite='',mode='create',mapView=true,near=true,quick=false;
- let positions=new Map(),cachedRoster=null,demoStarted=0;
- const sample='2026-09-04[18-33]_7.86, 38.06, -27.57_-0.03307, -0.13322, 0.00384, -0.99053_21.87 (0).png';
+ let positions=new Map(),cachedRoster=null,demoStarted=0,validationArea=0;
+ const sample='2026-09-04[18-33]_177.00, 6.80, 158.00_-0.03307, -0.13322, 0.00384, -0.99053_21.87 (0).png';
  const isConnected=()=>!!roomState;
  const members=()=>inDemo?[{id:1,name:'我',enabled:true},{id:2,name:'阿澈',enabled:true},{id:3,name:'大熊',enabled:true}]:roomState?.members||[];
  const area=()=>squadMaps[(inDemo?+$('tmExampleMap').value:roomState?.map||1)-1];
@@ -18,7 +18,7 @@
  function mapsInto(id){
    for(const m of squadMaps)$(id).add(new Option(m.name+(m.pts.length?'':' · 坐标网格'),m.id));
  }
- for(const id of ['tmExampleMap','netMap','tmRoundMap'])mapsInto(id);
+ for(const id of ['tmExampleMap','netMap','tmRoundMap','tmParseMap'])mapsInto(id);
  for(let i=1;i<=12;i++)$('tmKey').add(new Option('F'+i,i));
  $('tmKey').value='10';
  const chart=mountAtlas(),atlas=chart.dialog;
@@ -72,25 +72,27 @@
  window.addEventListener('blur',stopQuick);
  function drawQuick(){
    if(!quick)return;
-   const ps=points();show('tmSmall',mapView&&ps.length>0);
+   const ps=points(),chart=mapView&&ps.length>0;
+   const rows=$('tmQuickText');rows.replaceChildren();rows.hidden=chart;
+   show('tmSmall',chart);
    window.placement?.positionQuick(ps.length);
-   if(mapView&&ps.length)drawBoard($('tmSmall'),true,ps);
-   const rows=$('tmQuickText');rows.replaceChildren();
+   if(chart){drawBoard($('tmSmall'),true,ps);return}
    if(!ps.length)rows.textContent='等待队友分享位置';
    const mine=positions.get(slot());
    for(const p of ps){
      const row=document.createElement('div');
-     const name=document.createElement('b'),distance=document.createElement('span'),time=document.createElement('span');
-     name.textContent=p.id+'  '+(p.id===slot()?'我':p.nick);name.style.color=TacticalMap.color(p.id,slot());
-     distance.textContent=p.id===slot()||!mine?TacticalMap.positionLabel(p,area()):TacticalMap.relative(p,mine);
+     const name=document.createElement('b'),place=document.createElement('span'),time=document.createElement('span');
+     name.textContent=(!mapView&&p.floor?p.floor+'  ':'')+p.id+'  '+(p.id===slot()?'我':p.nick);name.style.color=TacticalMap.color(p.id,slot());
+     place.textContent=TacticalMap.listLocation(p,mine,area());
      time.textContent=ago(p.stamp);
      if(performance.now()-p.stamp>=15000)row.style.opacity='.62';
-     row.append(name,distance,time);rows.append(row);
+     row.append(name,place,time);rows.append(row);
    }
    window.placement?.positionQuick(ps.length);
  }
  function refreshList(){
    const m=area(),players=members(),me=slot(),own=positions.get(me);
+   $('tmRoster').classList.toggle('with-floors',!mapView&&players.some(p=>positions.get(p.id)?.floor));
    // Keep the DOM stable while seconds advance. Only a roster change rebuilds rows.
    if(!cachedRoster||cachedRoster.room!==roomState||cachedRoster.map!==m||cachedRoster.demo!==inDemo){
      const rows=[];
@@ -99,24 +101,24 @@
        const row=document.createElement('div');row.className='tm-member';row.style.setProperty('--member',TacticalMap.color(p.id,me));
        const name=document.createElement('b'),badge=document.createElement('i');badge.textContent=p.id;
        name.append(badge,document.createTextNode(p.name+(p.id===me&&!inDemo?' · 我':'')));
-       const address=document.createElement('span'),range=document.createElement('span'),age=document.createElement('span');
-       row.append(name,address,range,age);$('tmRoster').append(row);
-       rows.push({p,row,address,range,age});
+       const address=document.createElement('span'),age=document.createElement('span');
+       row.append(name,address,age);$('tmRoster').append(row);
+       rows.push({p,row,address,age});
      }
      cachedRoster={room:roomState,map:m,demo:inDemo,rows};
    }
    const now=performance.now();
    for(const item of cachedRoster.rows){
-     const {p,row,address,range,age}=item,v=positions.get(p.id);
+     const {p,row,address,age}=item,v=positions.get(p.id);
      if(item.v!==v||item.own!==own||item.running!==running){
        item.v=v;item.own=own;item.running=running;
+       row.firstChild.dataset.floor=v?.floor||'';
        if(v){
-         address.textContent=TacticalMap.positionLabel(v,m);
-         range.textContent=p.id===me?'Y '+v.y.toFixed(1)+' m':TacticalMap.relative(v,own);
-         row.title='X '+v.x.toFixed(1)+' · Y '+v.y.toFixed(1)+' · Z '+v.z.toFixed(1)+(v.yaw==null?'':' · 朝向 '+v.yaw.toFixed(1)+'°');
+         address.textContent=TacticalMap.listLocation(v,own,m);
+         row.title=(v.floor?'估算 '+v.floor+' · ':'')+address.textContent+(v.yaw==null?'':' · 朝向 '+v.yaw.toFixed(1)+'°');
        }else{
          address.textContent=!p.enabled?'位置已关':p.id===me&&!running?'只接收':'等待更新';
-         range.textContent='';row.removeAttribute('title');
+         row.removeAttribute('title');
        }
      }
      const stamp=v?ago(v.stamp):'';
@@ -141,9 +143,9 @@
       last.ratio===ratio&&last.near===near&&last.stale===stale&&last.list.length===list.length&&
       canvas.dataset.terrain===String(map.id)&&list.every((p,i)=>{
         const old=last.list[i];
-        return old.id===p.id&&old.nick===p.nick&&old.x===p.x&&old.z===p.z&&old.yaw===p.yaw;
-      }))return;
-   TacticalMap.draw(canvas,map,list,me,near,small,{width,height,ratio});
+        return old.id===p.id&&old.nick===p.nick&&old.x===p.x&&old.z===p.z&&old.floor===p.floor&&old.yaw===p.yaw;
+      })&&TacticalMap.tickAges(canvas,list,now))return;
+   TacticalMap.draw(canvas,map,list,me,near,small,{width,height,ratio,now});
    teamPixels.set(canvas,{map,me,width,height,ratio,near,stale,list});
  }
  function redraw(){
@@ -195,6 +197,10 @@
    const linked=isConnected(),demo=inDemo,active=demo||enabled&&linked;
    const ps=points(),any=ps.length>0;
    const m=area();
+   // Follow the room only on a map change. Never override a manual selection on a time tick.
+   if(validationArea!==m.id){
+     validationArea=m.id;$('tmParseMap').value=String(m.id);status('',false,'tmParsing');
+   }
    $('tmEnable').setAttribute('aria-checked',String(enabled));
    $('tmEnable').disabled=demo||!!window.placement?.state.general;
    txt('teamTag',window.placement?.state.general?'停用':demo?'示例':!enabled?'关':running?'上传中':'开');
@@ -213,10 +219,10 @@
    txt('tmRoomOpen',linked?'查看房间':'创建或加入房间');
    show('tmEndDemo',demo&&mapView);show('tmBackDemo',demo&&!mapView);show('tmExampleMap',demo);
    show('tmScale',!empty&&mapView);show('tmNote',!empty);
-   txt('tmMapNote',mapView?'首层平面 · 浮窗同步全图或附近':'距离为直线估算 · 高差不代表楼层');
+   txt('tmMapNote',mapView?'昵称在上 · 左侧为估算楼层 · 右侧为更新时间':'楼层仅供参考 · 地名为附近地标');
    show('tmAxes',mapView);
    const axes=TacticalMap.oriented(m).axes;txt('tmAxes','+X '+axes[0]+'  ·  +Z '+axes[1]);
-   show('tmRoster',active);show('tmReset',linked&&roomState.slot===1&&enabled);
+   show('tmRoster',active&&!mapView);show('tmReset',linked&&roomState.slot===1&&enabled);
    txt('tmCount',demo?'示例数据 · 未联网':!enabled?'当前没有位置数据':!linked?'尚未加入房间':ps.length+' / '+members().length+' 人有位置 · 15 秒后淡化');
    flag('tmMapMode',mapView);flag('tmListMode',!mapView);
    flag('tmFull',!near);flag('tmNear',near);
@@ -230,7 +236,10 @@
    if(isConnected())return;
    inDemo=true;demoStarted=performance.now();positions.clear();
    const coords=TacticalMap.samplePoints(area());
-   for(const [n,p] of coords.entries())positions.set(n+1,{x:p[0],y:p[1],z:p[2],yaw:p[3],stamp:demoStarted-[400,2200,16600][n]});
+   for(const [n,[x,y,z,yaw]] of coords.entries()){
+     const floor=TacticalMap.floorAt(area(),{x,y,z});
+     positions.set(n+1,{x,y,z,yaw,floor,stamp:demoStarted-[400,2200,6300][n]});
+   }
    sync();
  }
  function endDemo(){if(!inDemo)return;inDemo=false;forgetPoints();stopQuick();sync()}
@@ -266,11 +275,12 @@
    waiting=true;form();status('');
    if(running)send('stop');else send('start',{key:+$('tmKey').value,interval:+$('tmGap').value,heading:$('tmYaw').checked,acceptRefresh,onDemand:demandOnly(),confirmed:$('tmBound').checked});
  };
- $('tmFill').onclick=()=>{$('tmFilename').value=sample;status('',false,'tmParsing')};
+ $('tmFilename').oninput=$('tmParseMap').onchange=()=>status('',false,'tmParsing');
+ $('tmFill').onclick=()=>{$('tmParseMap').value='1';$('tmFilename').value=sample;status('',false,'tmParsing')};
  $('tmParse').onclick=()=>{
    const text=$('tmFilename').value.trim();
    if(native)send('checkName',{text});
-   else if(text===sample)receive({kind:'parsed',x:7.86,y:38.06,z:-27.57,yaw:15.3222});
+   else if(text===sample)receive({kind:'parsed',x:177,y:6.8,z:158,yaw:15.3222});
    else status('请在同一桌面软件中验证其他文件名。',true,'tmParsing');
  };
  // Route selection is local. TURN details never enter invitations, room messages or preferences.
@@ -477,10 +487,15 @@
     case 'point':
       if(!enabled||inDemo||!roomState||m.map!==roomState.map||m.epoch!==roomState.epoch||!members().some(v=>v.id===m.id&&v.enabled))return;
       if(m.id===slot()&&!running)return;
-      positions.set(m.id,{x:m.x,y:m.y,z:m.z,yaw:m.yaw,stamp:performance.now()-m.age});pointReceived();break;
+      positions.set(m.id,{x:m.x,y:m.y,z:m.z,yaw:m.yaw,floor:TacticalMap.floorAt(area(),m),stamp:performance.now()-m.age});pointReceived();break;
     case 'withdraw':if(!inDemo){positions.delete(m.id);sync()}break;
-    case 'parsed':
-      status(m.invalid?'无法识别。请只粘贴原生 PNG 文件名。':'X '+m.x+' · Y '+m.y+' · Z '+m.z+(m.yaw==null?' · 无水平朝向':' · 朝向 '+m.yaw.toFixed(1)+'°（+Z 为 0°）'),!!m.invalid,'tmParsing');break;
+    case 'parsed':{
+      if(m.invalid){status('无法识别。请只粘贴原生 PNG 文件名。',true,'tmParsing');break}
+      const map=squadMaps[+$('tmParseMap').value-1],floor=TacticalMap.floorAt(map,m);
+      const heading=m.yaw==null?' · 无水平朝向':' · 朝向 '+m.yaw.toFixed(1)+'°（+Z 为 0°）';
+      status(map.name+(floor?' · 估算 '+floor:' · 未判定楼层')+' · X '+m.x+' · Y '+m.y+' · Z '+m.z+heading,false,'tmParsing');
+      break;
+    }
     case 'error':case 'rejected':
       if($('netGo').disabled){
         window.taclinkRoutes?.reset();
@@ -504,7 +519,7 @@
    const now=performance.now();
    if(inDemo&&now-demoStarted>5000){
      const t=now-demoStarted;
-     for(const [n,p] of positions)p.stamp=now-([0,400,2200,16600][n]+t%5000);
+     for(const [n,p] of positions)p.stamp=now-([0,400,2200,6300][n]+t%5000);
    }
    let expired=false;
    if(!inDemo)for(const [n,p] of positions)if(now-p.stamp>=180000){positions.delete(n);expired=true}

@@ -17,7 +17,7 @@ namespace Squad {
         internal double X(double x,double z){return c*x+s*z;}
         internal double Z(double x,double z){return c*z-s*x;}
         public TeamLayer.Coordinate Rotate(TeamLayer.Coordinate p){
-            return new TeamLayer.Coordinate{id=p.id,x=X(p.x,p.z),z=Z(p.x,p.z),y=p.y,at=p.at,
+            return new TeamLayer.Coordinate{id=p.id,x=X(p.x,p.z),z=Z(p.x,p.z),y=p.y,at=p.at,floor=p.floor,
                 yaw=p.yaw.HasValue?(double?)((p.yaw.Value+Info.rotation)%360):null};
         }
         // The small integer grid has its origin at the upper left. Its scale and
@@ -173,6 +173,8 @@ namespace Squad {
         }
 #if APP_TESTS
         internal bool IncludeAllPaths {get;set;}
+        internal Pin[] PinsForTest{get{return planePins;}}
+        internal string FloorForTest(int id){return dots[id].floor;}
 #endif
         GraphicsPath[] TerrainPaths(Projection view,int w,int h){
             var area=view.Viewport(w,h);
@@ -195,7 +197,7 @@ namespace Squad {
             if(terrain!=null)terrain.Dispose();
             terrain=null;painted=null;
             if(planeImage!=null)planeImage.Dispose();
-            planeImage=null;planePoints=null;planeRoster=null;
+            planeImage=null;planePoints=null;planeRoster=null;planePins=null;
         }
         // Both backing surfaces are opaque. Never blend a second time over the destination.
         static void Blit(Graphics target,Bitmap bitmap){
@@ -225,19 +227,15 @@ namespace Squad {
                 double x=Convert.ToDouble(spot[1])-p.x,z=Convert.ToDouble(spot[2])-p.z,d=x*x+z*z;
                 if(d<best){best=d;title=(string)spot[0];}
             }
-            return title==null?"X "+Math.Round(p.x)+"  Z "+Math.Round(p.z):title+" · "+Math.Round(Math.Sqrt(best))+" m";
+            return title??"";
         }
-        static string Distance(Data.MapRecord m,Coordinate me,Coordinate p){
-            if(me==null||me==p)return Landmark(m,p);
-            double x=p.x-me.x,z=p.z-me.z,dist=Math.Sqrt(x*x+z*z);
-            string clock="";
-            if(me.yaw.HasValue&&dist>=1){
-                int bearing=(int)Math.Floor((Math.Atan2(x,z)*180/Math.PI-me.yaw.Value+720)/30+.5)%12;
-                clock=(bearing==0?12:bearing)+" 点 · ";
-            }
-            string where=clock+Math.Round(dist)+" m";
-            if(Math.Abs(p.y-me.y)>=1)where+=(p.y>me.y?" ↑":" ↓")+Math.Round(Math.Abs(p.y-me.y))+" m";
-            return where;
+        static string ListLocation(Data.MapRecord m,Coordinate me,Coordinate p){
+            string title=Landmark(m,p);
+            if(me==null||me==p||!me.yaw.HasValue)return title;
+            double x=p.x-me.x,z=p.z-me.z;
+            if(x*x+z*z<1)return title;
+            int bearing=(int)Math.Floor((Math.Atan2(x,z)*180/Math.PI-me.yaw.Value+720)/30+.5)%12;
+            return (bearing==0?12:bearing)+" 点 · "+title;
         }
         static Font Face(float size,bool bold=false){
             return new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel);
@@ -248,18 +246,155 @@ namespace Squad {
                 using(var brush=new SolidBrush(ink))g.DrawString(t,f,brush,r,fmt);
             }
         }
-        // Only the seconds change between samples. Cache a single frame without
-        // ages, not one per player or second. Redraw at the 15-second fade boundary.
+        // A pin, its floor on the left, and its age on the right move together.
+        // The full three-digit width is reserved so 9 -> 10 -> 100 never moves a pin.
+        internal struct Pin {
+            internal PointF actual,centre;
+            internal RectangleF box,caption,floor,clock;
+            internal bool Shifted{get{return Math.Abs(actual.X-centre.X)>1||Math.Abs(actual.Y-centre.Y)>1;}}
+        }
+        Pin[] planePins;
+        static float TagSize(int w){return Limit(w/40f,11.5f,15);}
+        static float TagWidth(string value,float size){
+            float width=5;
+            foreach(char c in value)width+=c<128 ? .60f*size : size;
+            return (float)Math.Ceiling(width);
+        }
+        internal static Pin PlacePin(Coordinate c,PointF raw,Pin[] pins,int count,float radius,float textSize,int w,int bottom){
+            int h=(int)Math.Ceiling(textSize*1.42f);
+            float floorWidth=string.IsNullOrEmpty(c.floor)?0:TagWidth(c.floor,textSize);
+            float clockWidth=TagWidth("179秒前",textSize);
+            double turn=(c.yaw??0)*Math.PI/180;
+            float ax=c.yaw.HasValue?(float)Math.Sin(turn)*(radius+11):0;
+            float ay=c.yaw.HasValue?-(float)Math.Cos(turn)*(radius+11):0;
+            int leftGap=(int)Math.Ceiling(Math.Max(radius+3,-ax+2)),rightGap=(int)Math.Ceiling(Math.Max(radius+3,ax+2));
+            int halfName=(int)Math.Ceiling(textSize*2.9f);
+            int l=Math.Max(halfName,(int)floorWidth+leftGap),r=(int)clockWidth+rightGap;
+            int u=(int)Math.Ceiling(Math.Max(radius+3,-ay+2)),b=(int)Math.Ceiling(Math.Max(radius+3,ay+2));
+            u+=h+1;
+            int minX=l+2,maxX=w-r-2,minY=u+2,maxY=bottom-b-1;
+            float x=Limit((float)Math.Round(raw.X),minX,maxX),y=Limit((float)Math.Round(raw.Y),minY,maxY);
+            float best=float.MaxValue,px=x,py=y;
+            // The closest unobstructed placement touches either the requested
+            // coordinate or the side of an earlier pin. At most 9 x 9 trials.
+            for(int i=0;i<=count*2;i++){
+                float tx=i==0?x:i%2==1?pins[(i-1)/2].box.Right+l:pins[(i-1)/2].box.Left-r;
+                if(tx<minX||tx>maxX)continue;
+                for(int j=0;j<=count*2;j++){
+                    float ty=j==0?y:j%2==1?pins[(j-1)/2].box.Bottom+u:pins[(j-1)/2].box.Top-b;
+                    if(ty<minY||ty>maxY)continue;
+                    float cost=(tx-x)*(tx-x)+(ty-y)*(ty-y);
+                    if(cost>=best)continue;
+                    var rect=new RectangleF(tx-l,ty-u,l+r,u+b);
+                    bool hit=false;
+                    for(int k=0;k<count;k++)if(rect.IntersectsWith(pins[k].box)){hit=true;break;}
+                    if(!hit){best=cost;px=tx;py=ty;}
+                }
+                if(best==0)break;
+            }
+            return new Pin{actual=raw,centre=new PointF(px,py),box=new RectangleF(px-l,py-u,l+r,u+b),
+                caption=new RectangleF(px-halfName,py-u,halfName*2,h),
+                floor=new RectangleF(px-leftGap-floorWidth,py-h/2,floorWidth,h),clock=new RectangleF(px+rightGap,py-h/2,clockWidth,h)};
+        }
+        // When the ordinary nearest placement runs out of space, subdivide just
+        // the usable chart (never the scale) into six non-overlapping cells.
+        // Try all assignments of at most five markers, preserving real anchors.
+        internal static void FitCrowd(Pin[] pins,int w,int bottom){
+            bool collision=false;double far=0;
+            for(int i=0;i<pins.Length;i++){
+                for(int j=0;j<i;j++)if(pins[i].box.IntersectsWith(pins[j].box))collision=true;
+                float dx=pins[i].actual.X-pins[i].centre.X,dy=pins[i].actual.Y-pins[i].centre.Y;
+                far=Math.Max(far,dx*dx+dy*dy);
+            }
+            if(!collision&&far<100*100)return;
+            int rows=(pins.Length+1)/2;
+            var options=new Pin[pins.Length,rows*2];
+            var costs=new double[pins.Length,rows*2];
+            for(int i=0;i<pins.Length;i++)for(int k=0;k<rows*2;k++){
+                var item=pins[i];var a=item.actual;var box=item.box;
+                int l=w*(k%2)/2+2,r=w*((k%2)+1)/2-2;
+                int top=bottom*(k/2)/rows+1,b=bottom*(k/2+1)/rows-1;
+                if(box.Width>r-l||box.Height>b-top){costs[i,k]=double.PositiveInfinity;continue;}
+                float dx=Limit((float)Math.Round(a.X)-item.centre.X,l-box.Left,r-box.Right);
+                float dy=Limit((float)Math.Round(a.Y)-item.centre.Y,top-box.Top,b-box.Bottom);
+                item.centre.X+=dx;item.centre.Y+=dy;
+                item.box.Offset(dx,dy);item.caption.Offset(dx,dy);item.clock.Offset(dx,dy);item.floor.Offset(dx,dy);
+                options[i,k]=item;
+                double x=item.centre.X-a.X,y=item.centre.Y-a.Y;
+                costs[i,k]=x*x+y*y;
+            }
+            double best=collision?double.PositiveInfinity:far;
+            var trial=new Pin[pins.Length];
+            Assign(pins,trial,options,costs,0,0,0,ref best);
+        }
+        static void Assign(Pin[] bestPins,Pin[] trial,Pin[,] options,double[,] costs,int i,int used,double score,ref double best){
+            if(i==trial.Length){Array.Copy(trial,bestPins,i);best=score;return;}
+            for(int k=0;k<costs.GetLength(1);k++){
+                if((used&(1<<k))!=0)continue;
+                double next=Math.Max(score,costs[i,k]);
+                if(next>=best)continue;
+                trial[i]=options[i,k];
+                Assign(bestPins,trial,options,costs,i+1,used|(1<<k),next,ref best);
+            }
+        }
+        static void Chip(Graphics g,string text,Font font,Color color,RectangleF area,bool opaque=false){
+            using(var bg=new SolidBrush(Color.FromArgb(opaque?255:238,7,18,22)))
+                g.FillRectangle(bg,area);
+            using(var fmt=new StringFormat(StringFormatFlags.NoWrap))
+            using(var brush=new SolidBrush(color)){
+                fmt.Alignment=fmt.LineAlignment=StringAlignment.Center;
+                g.DrawString(text,font,brush,new PointF(area.X+area.Width/2,area.Y+area.Height/2),fmt);
+            }
+        }
+        // Keep one opaque frame. Repaint only the clocks which just advanced.
+        // Plate widths are constant within a digit count. Restore the underlying
+        // chart when a fresh sample shortens a label or crosses the fade threshold.
+        readonly long[] paintedSeconds=new long[5];
+        static int Digits(long n){return n>=100?3:n>=10?2:1;}
+        void DrawAges(Graphics g,int w,long time,Coordinate[] all,int line,int plane,float px,float right,int mask){
+            float size=TagSize(w);
+            var smoothing=g.SmoothingMode;
+            g.SmoothingMode=SmoothingMode.None;
+            using(var label=plane>0?Face(size):null)
+            using(var age=plane==0?Face(px*.96f):null)
+            using(var background=plane==0?new SolidBrush(Ink(0x0e1715)):null){
+                for(int i=0;i<all.Length;i++){
+                    if((mask&(1<<i))==0)continue;
+                    long seconds=Math.Max(0,time-all[i].at)/1000;
+                    string text=seconds+"秒前";
+                    if(plane>0){
+                        var rect=planePins[i].clock;rect.Width=TagWidth(text,size);
+                        Chip(g,text,label,seconds>=15?Ink(0xaab9b4):Ink(0xeff7f4),rect,true);
+                        paintedSeconds[i]=seconds;
+                        continue;
+                    }
+                    int y=4+i*line;
+                    int x=(int)Math.Ceiling(w-right-6);
+                    g.FillRectangle(background,x,y,w-x,line);
+                    TextRow(g,text,age,Color.FromArgb(seconds>=15?146:255,177,201,191),
+                        new RectangleF(w-right-6,y,right,line),StringAlignment.Far);
+                    paintedSeconds[i]=seconds;
+                }
+            }
+            g.SmoothingMode=smoothing;
+        }
         void PaintFrame(Graphics g,int w,int h,long time,Coordinate[] all,int line,int plane,bool near,float px,float right){
             if((long)w*h>1500000){
-                DrawStatic(g,w,h,time,all,line,plane,near,px,right);return;
+                planePoints=null;
+                DrawStatic(g,w,h,time,all,line,plane,near,px,right);
+                DrawAges(g,w,time,all,line,plane,px,right,-1);return;
             }
-            int stale=0;
+            int stale=0,mask=0;
             bool changed=planePoints==null||planePoints.Length!=all.Length||planeNear!=near||
                 planeRoster!=team||planeHeight!=plane;
             for(int i=0;i<all.Length;i++){
                 Coordinate pt=all[i];
-                if(time-pt.at>=15000)stale|=1<<pt.id;
+                long seconds=Math.Max(0,time-pt.at)/1000;
+                if(seconds>=15)stale|=1<<pt.id;
+                if(seconds!=paintedSeconds[i]){
+                    mask|=1<<i;
+                    if(plane>0&&Digits(seconds)<Digits(paintedSeconds[i]))changed=true;
+                }
                 if(!changed){
                     Coordinate was=planePoints[i];
                     changed=was.id!=pt.id||was.x!=pt.x||was.z!=pt.z||was.y!=pt.y||was.yaw!=pt.yaw;
@@ -270,11 +405,13 @@ namespace Squad {
                 planeImage=new Bitmap(w,h,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                 changed=true;
             }
-            if(changed||stale!=planeStale){
+            changed|=stale!=planeStale;
+            if(changed||mask!=0){
                 using(var canvas=Graphics.FromImage(planeImage)){
                     canvas.SmoothingMode=SmoothingMode.AntiAlias;
                     canvas.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
-                    DrawStatic(canvas,w,h,time,all,line,plane,near,px,right);
+                    if(changed)DrawStatic(canvas,w,h,time,all,line,plane,near,px,right);
+                    DrawAges(canvas,w,time,all,line,plane,px,right,changed?-1:mask);
                 }
                 planePoints=all;planeNear=near;planeStale=stale;planeRoster=team;planeHeight=plane;
             }
@@ -282,17 +419,26 @@ namespace Squad {
         }
         void DrawStatic(Graphics g,int w,int h,long time,Coordinate[] all,int line,int plane,bool near,float px,float right){
             g.Clear(Ink(0x0e1715));
-            if(plane>0)DrawPlane(g,w,plane,time,all,near);
+            if(plane>0){DrawPlane(g,w,plane,time,all,near);return;}
+            planePins=null;
             Coordinate me;dots.TryGetValue(team.slot,out me);
             using(var normal=Face(px))
             using(var name=Face(px,true)){
                 float column=Math.Min(w*.33f,px*9.4f);
+                float slot=all.Max(point=>string.IsNullOrEmpty(point.floor)?0:TagWidth(point.floor,px*.9f));
+                if(slot>0)column=Math.Max(column,slot+px*5.2f);
                 for(int i=0;i<all.Length;i++){
                     var pt=all[i];int y=plane+4+i*line;
                     int alpha=time-pt.at>=15000?146:255;
                     var col=Color.FromArgb(alpha,ColorFor(pt.id,team.slot));
-                    TextRow(g,pt.id+"  "+Name(pt.id),name,col,new RectangleF(8,y,column-10,line),StringAlignment.Near);
-                    TextRow(g,Distance(Data.Maps[team.map-1],me,pt),normal,Color.FromArgb(alpha,226,237,232),new RectangleF(column,y,w-column-right-6,line),StringAlignment.Near);
+                    float start=slot>0?slot+9:8;
+                    if(!string.IsNullOrEmpty(pt.floor)){
+                        float fw=TagWidth(pt.floor,px*.9f);
+                        using(var level=Face(px*.9f,true))
+                            Chip(g,pt.floor,level,col,new RectangleF(slot+5-fw,y+2,fw,line-4));
+                    }
+                    TextRow(g,pt.id+"  "+Name(pt.id),name,col,new RectangleF(start,y,Math.Max(18,column-start-2),line),StringAlignment.Near);
+                    TextRow(g,ListLocation(Data.Maps[team.map-1],me,pt),normal,Color.FromArgb(alpha,226,237,232),new RectangleF(column,y,w-column-right-6,line),StringAlignment.Near);
                 }
             }
         }
@@ -304,19 +450,18 @@ namespace Squad {
             var p=new Projection(view.Info,all,w,h,near);
             DrawTerrain(g,p,w,h);
             var spots=new List<RectangleF>();
-            var placed=new List<PointF>();
-            float radius=Limit(w/51f,8.5f,13);
-            foreach(var c in all){
-                PointF centre=new PointF(p.X(c.x),p.Z(c.z)),pt=centre;
-                // Positions can coincide. Keep a fine leader to each displaced number.
-                for(int k=0;k<24&&placed.Any(o=>Math.Pow(o.X-pt.X,2)+Math.Pow(o.Y-pt.Y,2)<4.7*radius*radius);k++){
-                    double angle=(k%8)*Math.PI/4;float d=(1+k/8)*(2*radius+4);
-                    pt=new PointF(Limit(centre.X+(float)Math.Cos(angle)*d,radius+3,w-radius-3),
-                        Limit(centre.Y+(float)Math.Sin(angle)*d,radius+3,h-radius-22));
-                }
-                placed.Add(pt);
-                spots.Add(new RectangleF(pt.X-radius-6,pt.Y-radius-6,2*radius+12,2*radius+12));
+            float radius=Limit(w/51f,8.5f,13),tagSize=TagSize(w);
+            planePins=new Pin[all.Length];
+            int bottom=h-(int)Math.Ceiling(Limit(w/42f,11,15)*1.5f)-4;
+            for(int i=0;i<all.Length;i++){
+                var c=all[i];var where=new PointF(p.X(c.x),p.Z(c.z));
+                var pin=PlacePin(c,where,planePins,i,radius,tagSize,w,bottom);
+                planePins[i]=pin;
             }
+            FitCrowd(planePins,w,bottom);
+            var placed=planePins.Select(pin=>pin.centre).ToArray();
+            foreach(var pin in planePins)spots.Add(RectangleF.Inflate(pin.box,2,2));
+            using(var level=Face(tagSize,true))
             using(var label=Face(Limit(w/39f,11.4f,16)))
             using(var small=Face(Limit(w/42f,11,15)))
             using(var badge=Face(radius*1.35f,true))
@@ -352,6 +497,11 @@ namespace Squad {
                         choices.Add(new PointF(x-tw/2,y-th-offset));
                         choices.Add(new PointF(x-tw/2,y+offset));
                     }
+                    if(near&&side!=0){
+                        // Retain the dorm name on small screens when a pin occupies the preferred side.
+                        float x0=Limit(side>0?x+radius+15:x-tw-radius-15,4,w-tw-4);
+                        foreach(float dy in new[]{-2f,2f,-3f,3f})choices.Add(new PointF(x0,y-th/2+dy*(th+4)));
+                    }
                     foreach(var origin in choices){
                         var rect=new RectangleF(origin,new SizeF(tw,th));
                         if(rect.Left<3||rect.Right>w-3||rect.Top<2||rect.Bottom>=h-21||spots.Any(r=>r.IntersectsWith(rect)))continue;
@@ -367,11 +517,26 @@ namespace Squad {
                     }
                 }
                 for(int i=0;i<all.Length;i++){
+                    var pin=planePins[i];if(!pin.Shifted)continue;
+                    Color ink=ColorFor(all[i].id,team.slot);
+                    using(var line=new Pen(Color.FromArgb(188,ink),1.45f))
+                    using(var dot=new SolidBrush(ink)){
+                        g.DrawLine(line,pin.actual,pin.centre);
+                        g.FillEllipse(Brushes.Black,pin.actual.X-3,pin.actual.Y-3,6,6);
+                        g.FillEllipse(dot,pin.actual.X-2,pin.actual.Y-2,4,4);
+                    }
+                }
+                for(int i=0;i<all.Length;i++){
                     var c=all[i];var pt=placed[i];float x=pt.X,y=pt.Y,r=radius;
                     var ink=Color.FromArgb(time-c.at>=15000?143:255,ColorFor(c.id,team.slot));
-                    using(var brush=new SolidBrush(ink))
-                    using(var pointer=new Pen(ink,1.5f)){
-                        if(Math.Abs(x-p.X(c.x))>1||Math.Abs(y-p.Z(c.z))>1)g.DrawLine(pointer,p.X(c.x),p.Z(c.z),x,y);
+                    string nick=Name(c.id);
+                    var caption=planePins[i].caption;
+                    float nw=Math.Min(caption.Width,(float)Math.Ceiling(g.MeasureString(nick,level).Width)+2);
+                    caption.X=x-nw/2;caption.Width=nw;
+                    g.FillRectangle(field,caption);
+                    TextRow(g,nick,level,ink,caption,StringAlignment.Center);
+                    if(!string.IsNullOrEmpty(c.floor))Chip(g,c.floor,level,ink,planePins[i].floor);
+                    using(var brush=new SolidBrush(ink)){
                         if(c.yaw.HasValue){
                             double a=c.yaw.Value*Math.PI/180;float dx=(float)Math.Sin(a),dy=-(float)Math.Cos(a);
                             var arrow=new[]{new PointF(x+dx*(r+11),y+dy*(r+11)),new PointF(x+dx*r+dy*5,y+dy*r-dx*5),new PointF(x+dx*r-dy*5,y+dy*r+dx*5)};
@@ -402,24 +567,23 @@ namespace Squad {
                 using(var label=Face(13))TextRow(g,"等待队友分享位置",label,Ink(0xc5dace),new RectangleF(0,0,w,h),StringAlignment.Center);
                 return;
             }
+            if(map&&(w<272||h<192)){
+                // Keep the same map-only layout on an unusually small clipped display.
+                using(var frame=new Bitmap(Math.Max(272,w),Math.Max(192,h))){
+                    using(var canvas=Graphics.FromImage(frame))Draw(canvas,frame.Size,time,true,near);
+                    g.DrawImage(frame,new Rectangle(0,0,w,h));
+                }
+                return;
+            }
             var all=new Coordinate[dots.Count];
             for(int id=1,i=0;id<=5;id++){
                 Coordinate pt;if(dots.TryGetValue(id,out pt))all[i++]=pt;
             }
             int line=Math.Min(OverlaySettings.TeamRow(w),Math.Max(1,(h-8)/all.Length));
-            int plane=map?h-line*all.Length-8:0;
-            if(plane<72||w<150)plane=0;
+            int plane=map?h:0;
             float px=Limit(line*.55f,10,20);
-            using(var age=Face(px*.96f)){
-                float right=Math.Max(57,age.Size*4.75f);
-                PaintFrame(g,w,h,time,all,line,plane,near,px,right);
-                for(int i=0;i<all.Length;i++){
-                    long elapsed=Math.Max(0,time-all[i].at);
-                    int alpha=elapsed>=15000?146:255;
-                    int y=plane+4+i*line;
-                    TextRow(g,elapsed/1000+"秒前",age,Color.FromArgb(alpha,177,201,191),new RectangleF(w-right-6,y,right,line),StringAlignment.Far);
-                }
-            }
+            float right=Math.Max(57,px*.96f*4.75f);
+            PaintFrame(g,w,h,time,all,line,plane,near,px,right);
         }
     }
 }

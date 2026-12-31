@@ -35,11 +35,13 @@ namespace Squad {
         public bool TeamHold,TeamNear=true;
         public string TeamCorner="auto";
         public static int TeamRow(int width){return Math.Max(23,Math.Min(38,width/16));}
+        // Map mode uses the full pane. The map stays the same height as members join or leave.
+        public static int ChartHeight(int width){return Math.Max(192,width*9/16);}
         public Rectangle TeamDestination(Rectangle area,int count,Rectangle report){
             if(area.Width<80||area.Height<40)return Rectangle.Empty;
             int w=Math.Min(area.Width-12,Math.Min(Math.Max(272,area.Width*TeamSize/100),Math.Max(272,area.Height*13/10)));
             if(count==0)w=Math.Min(w,216);
-            int h=Math.Min(area.Height-12,(MiniMap&&count>0?w*9/16:0)+Math.Max(1,count)*TeamRow(w)+8);
+            int h=Math.Min(area.Height-12,MiniMap&&count>0?ChartHeight(w):Math.Max(1,count)*TeamRow(w)+8);
             int dx=area.Width-w,dy=area.Height-h;
             int pad=Math.Max(6,area.Width/90),x=Math.Min(pad,dx/2),y=Math.Min(pad,dy/2);
             string corner=TeamCorner;
@@ -201,7 +203,7 @@ namespace Squad {
         internal class TeamState{public int slot{get;set;}public int map{get;set;}public int epoch{get;set;}public TeamMember[] members{get;set;}}
         internal class Coordinate{
             public int id{get;set;}public double x{get;set;}public double y{get;set;}public double z{get;set;}
-            public int age{get;set;}public double? yaw{get;set;}public long at;
+            public int age{get;set;}public double? yaw{get;set;}public long at;public string floor;
         }
         readonly Dictionary<int,Coordinate> dots=new Dictionary<int,Coordinate>();
         TeamState team;
@@ -222,7 +224,8 @@ namespace Squad {
             if(point!=null){
                 if(!enabled||team==null||point.map!=team.map||point.epoch!=team.epoch)return false;
                 foreach(var m in team.members)if(m.id==point.id&&m.enabled){
-                    dots[point.id]=new Coordinate{id=point.id,x=point.x,y=point.y,z=point.z,yaw=point.yaw,age=point.age,at=time-point.age};
+                    dots[point.id]=new Coordinate{id=point.id,x=point.x,y=point.y,z=point.z,yaw=point.yaw,age=point.age,at=time-point.age,
+                        floor=FloorGuide.At(team.map,point.x,point.y,point.z)};
                     return true;
                 }
                 return false;
@@ -243,7 +246,7 @@ namespace Squad {
                     if(!enabled||team==null||args.Num("map")!=team.map||args.Num("epoch")!=team.epoch)return false;
                     var fix=new JavaScriptSerializer().Deserialize<Coordinate>(json);
                     if(!team.members.Any(m=>m.id==fix.id&&m.enabled))return false;
-                    fix.at=time-fix.age;dots[fix.id]=fix;break;
+                    fix.at=time-fix.age;fix.floor=FloorGuide.At(team.map,fix.x,fix.y,fix.z);dots[fix.id]=fix;break;
                 }
                 case "withdraw":dots.Remove(args.Num("id"));break;
             }

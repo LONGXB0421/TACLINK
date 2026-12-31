@@ -28,7 +28,7 @@
         </div></div>
       </div>
       <div class="tm-place" id="tmPlace">
-        <canvas id="tmCanvas" aria-label="队友位置首层平面图"></canvas>
+        <canvas id="tmCanvas" aria-label="队友位置首层平面图，图标上方为昵称，左侧为估算楼层，右侧为上次更新距今的秒数"></canvas>
         <div id="tmEmpty">
           <svg viewBox="0 0 75 75" aria-hidden="true"><circle cx="37.5" cy="37.5" r="29"/><circle cx="37.5" cy="37.5" r="17"/><path d="M37 1v12M37 63v11M2 37h11M62 37h12"/><path d="m24 47 21-21 6 26-12-9Z" fill="currentColor" stroke-width="1"/></svg>
           <h3 id="tmEmptyTitle">队友位置已关闭</h3>
@@ -44,7 +44,7 @@
         <button class="tm-end" id="tmEndDemo" hidden>退出示例</button>
       </div>
       <div class="tm-foot" id="tmNote" hidden>
-        <span id="tmMapNote"></span>
+        <span id="tmMapNote" title="只在已校准的区域估算楼层。室外、层间或资料不足时留空。"></span>
         <span id="tmAxes"></span>
       </div>
       <div class="tm-sync" id="tmSync" hidden>
@@ -92,8 +92,9 @@
       <details>
         <summary>本地验证截图文件名</summary>
         <small>只解析文本，不访问文件、不上传、不删除。</small>
+        <label class="row">验证地图<select id="tmParseMap" aria-label="本地验证地图"></select></label>
         <input id="tmFilename" aria-label="截图文件名" type="text" autocomplete="off" maxlength="240" placeholder="粘贴完整的 PNG 文件名">
-        <div class="row"><button id="tmFill">填入公开样例</button><button id="tmParse">解析位置</button></div>
+        <div class="row"><button id="tmFill">填入宿舍示例</button><button id="tmParse">解析位置</button></div>
         <div id="tmParsing" role="status"></div>
       </details>
     </aside>
