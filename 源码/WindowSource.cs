@@ -162,7 +162,7 @@ namespace Squad {
         void PositionPermission(bool value){
             if(value&&generalMode)throw new InvalidOperationException("通用窗口不启用塔科夫定位");
             allow=value;
-            if(!allow){StopUploads(false);mapOverlay.Reset();ResetTeamWindow();}
+            if(!allow){if(positionMic)StopListening();StopUploads(false);mapOverlay.Reset();ResetTeamWindow();}
             else if(style.MiniMap)mapOverlay.WarmChart();
             PollMode();
             if(link!=null)link.SetEnabled(allow);

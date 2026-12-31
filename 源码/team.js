@@ -2,7 +2,7 @@
  const bridge=window.chrome?.webview||null;
  const native=!!bridge;
  let roomState=null,enabled=false,running=false,waiting=false,inDemo=false,view='report',folder='',currentInvite='',mode='create',mapView=true,near=true,quick=false;
- let positions=new Map(),cachedRoster='',demoStarted=0;
+ let positions=new Map(),cachedRoster=null,demoStarted=0;
  const sample='2026-09-04[18-33]_7.86, 38.06, -27.57_-0.03307, -0.13322, 0.00384, -0.99053_21.87 (0).png';
  const isConnected=()=>!!roomState;
  const members=()=>inDemo?[{id:1,name:'我',enabled:true},{id:2,name:'阿澈',enabled:true},{id:3,name:'大熊',enabled:true}]:roomState?.members||[];
@@ -36,7 +36,7 @@
  };
  $('teamTab').onclick=()=>activate('team');$('reportTab').onclick=()=>activate('report');
  function forgetPoints(){
-   positions.clear();cachedRoster='';$('tmRoster').replaceChildren();
+   positions.clear();cachedRoster=null;teamPixels=new WeakMap();$('tmRoster').replaceChildren();
    for(const id of ['tmCanvas','tmSmall']){const c=$(id);c.getContext('2d').clearRect(0,0,c.width,c.height)}
  }
  function stopQuick(){
@@ -74,7 +74,7 @@
    if(!quick)return;
    const ps=points();show('tmSmall',mapView&&ps.length>0);
    window.placement?.positionQuick(ps.length);
-   if(mapView&&ps.length)TacticalMap.draw($('tmSmall'),area(),ps,slot(),near,true);
+   if(mapView&&ps.length)drawBoard($('tmSmall'),true,ps);
    const rows=$('tmQuickText');rows.replaceChildren();
    if(!ps.length)rows.textContent='等待队友分享位置';
    const mine=positions.get(slot());
@@ -90,36 +90,70 @@
    window.placement?.positionQuick(ps.length);
  }
  function refreshList(){
-   const m=area(),players=members(),own=positions.get(slot());
-   const repr=JSON.stringify([players,own,slot(),m.id,players.map(p=>positions.get(p.id)||null)]);
-   if(repr!==cachedRoster){
-    cachedRoster=repr;$('tmRoster').replaceChildren();
-    for(const p of players){
-      const v=positions.get(p.id);
-      const row=document.createElement('div');row.className='tm-member';row.style.setProperty('--member',TacticalMap.color(p.id,slot()));
-      const name=document.createElement('b'),badge=document.createElement('i');badge.textContent=p.id;name.append(badge,document.createTextNode(p.name+(p.id===slot()&&!inDemo?' · 我':'')));
-      const address=document.createElement('span'),range=document.createElement('span'),age=document.createElement('span');
-      if(v){
-        address.textContent=TacticalMap.positionLabel(v,m);
-        range.textContent=p.id===slot()?'Y '+v.y.toFixed(1)+' m':TacticalMap.relative(v,own);
-        age.dataset.stamp=v.stamp;
-        row.title='X '+v.x.toFixed(1)+' · Y '+v.y.toFixed(1)+' · Z '+v.z.toFixed(1)+(v.yaw==null?'':' · 朝向 '+v.yaw.toFixed(1)+'°');
-      }else address.textContent=!p.enabled?'位置已关':p.id===slot()&&!running?'只接收':'等待更新';
-      row.append(name,address,range,age);$('tmRoster').append(row);
-    }
+   const m=area(),players=members(),me=slot(),own=positions.get(me);
+   // Keep the DOM stable while seconds advance. Only a roster change rebuilds rows.
+   if(!cachedRoster||cachedRoster.room!==roomState||cachedRoster.map!==m||cachedRoster.demo!==inDemo){
+     const rows=[];
+     $('tmRoster').replaceChildren();
+     for(const p of players){
+       const row=document.createElement('div');row.className='tm-member';row.style.setProperty('--member',TacticalMap.color(p.id,me));
+       const name=document.createElement('b'),badge=document.createElement('i');badge.textContent=p.id;
+       name.append(badge,document.createTextNode(p.name+(p.id===me&&!inDemo?' · 我':'')));
+       const address=document.createElement('span'),range=document.createElement('span'),age=document.createElement('span');
+       row.append(name,address,range,age);$('tmRoster').append(row);
+       rows.push({p,row,address,range,age});
+     }
+     cachedRoster={room:roomState,map:m,demo:inDemo,rows};
    }
-   for(const el of $('tmRoster').querySelectorAll('[data-stamp]')){
-     const time=+el.dataset.stamp;
-     el.textContent=ago(time);el.parentElement.classList.toggle('stale',performance.now()-time>=15000);
+   const now=performance.now();
+   for(const item of cachedRoster.rows){
+     const {p,row,address,range,age}=item,v=positions.get(p.id);
+     if(item.v!==v||item.own!==own||item.running!==running){
+       item.v=v;item.own=own;item.running=running;
+       if(v){
+         address.textContent=TacticalMap.positionLabel(v,m);
+         range.textContent=p.id===me?'Y '+v.y.toFixed(1)+' m':TacticalMap.relative(v,own);
+         row.title='X '+v.x.toFixed(1)+' · Y '+v.y.toFixed(1)+' · Z '+v.z.toFixed(1)+(v.yaw==null?'':' · 朝向 '+v.yaw.toFixed(1)+'°');
+       }else{
+         address.textContent=!p.enabled?'位置已关':p.id===me&&!running?'只接收':'等待更新';
+         range.textContent='';row.removeAttribute('title');
+       }
+     }
+     const stamp=v?ago(v.stamp):'';
+     if(age.textContent!==stamp)age.textContent=stamp;
+     row.classList.toggle('stale',!!v&&now-v.stamp>=15000);
    }
+ }
+ let pointFrame=0,teamPixels=new WeakMap();
+ // Coalesce bursty location deliveries. Always record every member immediately,
+ // but place labels and lay out the panel at most once per animation frame.
+ function pointReceived(){
+   if(pointFrame||document.hidden||atlas.open)return;
+   if(view!=='team'&&!quick)return;
+   pointFrame=requestAnimationFrame(()=>{pointFrame=0;sync()});
+ }
+ function drawBoard(canvas=$('tmCanvas'),small=false,list=points()){
+   const map=area(),me=slot(),now=performance.now();
+   const {width,height,ratio}=TacticalMap.screenSize(canvas);
+   const stale=list.reduce((mask,p)=>now-p.stamp>=15000?mask|(1<<p.id):mask,0);
+   const last=teamPixels.get(canvas);
+   if(last&&last.map===map&&last.me===me&&last.width===width&&last.height===height&&
+      last.ratio===ratio&&last.near===near&&last.stale===stale&&last.list.length===list.length&&
+      canvas.dataset.terrain===String(map.id)&&list.every((p,i)=>{
+        const old=last.list[i];
+        return old.id===p.id&&old.nick===p.nick&&old.x===p.x&&old.z===p.z&&old.yaw===p.yaw;
+      }))return;
+   TacticalMap.draw(canvas,map,list,me,near,small,{width,height,ratio});
+   teamPixels.set(canvas,{map,me,width,height,ratio,near,stale,list});
  }
  function redraw(){
    if(document.hidden||atlas.open)return;
    if(quick)drawQuick();
    if(view!=='team'||playing()||!inDemo&&!enabled)return;
    if(!$('tmRoster').hidden)refreshList();
-   if(!$('tmCanvas').hidden&&mapView)TacticalMap.draw($('tmCanvas'),area(),points(),slot(),near);
+   if(!$('tmCanvas').hidden&&mapView)drawBoard();
  }
+ const demandOnly=()=>$('tmDemand').getAttribute('aria-pressed')==='true';
  function canStart(){
    const gap=+$('tmGap').value;
    if(inDemo)return '示例只在本机演示，退出示例后再启用上传。';
@@ -127,6 +161,8 @@
    if(!enabled)return '请先开启队友位置。只看队友无需设置上传。';
    if(!isConnected())return '请先在本软件中创建或加入房间。';
    if(!Number.isInteger(gap)||gap<2||gap>120)return '请填写 2 至 120 之间的整数秒数。';
+   if(demandOnly()&&!$('tmVoiceOn').checked&&(!roomState.fixRefresh||!$('tmRespond').checked))
+     return '使用「仅按需」请启用位置口令，或允许响应队友刷新。';
    if(!folder)return '请选择塔科夫保存原生截图的本机文件夹。';
    if(Object.values(bindings).includes('F'+$('tmKey').value))return '该按键与报点快捷键重复，请换一个专用键。';
    if(!$('tmBound').checked)return '请先确认专用截图键。游戏必须处于前台。';
@@ -135,16 +171,23 @@
  function form(){
    const problem=canStart(),interval=+$('tmGap').value;
    const locked=running||waiting;
-   for(const id of ['tmGap','tmKey','tmYaw','tmBound','tmPick'])$(id).disabled=locked||inDemo;
+   for(const id of ['tmGap','tmKey','tmYaw','tmBound','tmPick','tmRespond'])$(id).disabled=locked||inDemo;
    $('tmPick').disabled=locked||!native||inDemo;
+   const manual=demandOnly();
+   $('tmDemand').disabled=locked||inDemo;
+   $('tmGap').disabled=locked||inDemo||manual;
+   $('tmGap').parentElement.classList.toggle('disabled',manual);
+   show('tmSync',native&&!inDemo);
+   $('tmRespond').disabled=locked||inDemo||!!roomState&&!roomState.fixRefresh;
+   $('tmRespond').parentElement.title=running?'停止位置上传后可更改。':roomState&&!roomState.fixRefresh?'旧版房主不支持额外刷新。':'同意队友请求时，提前进行一次原生截图。';
    for(const btn of document.querySelectorAll('[data-gap]')){
-    btn.disabled=locked||inDemo;btn.setAttribute('aria-pressed',String(interval===+btn.dataset.gap));
+    btn.disabled=locked||inDemo;btn.setAttribute('aria-pressed',String(!manual&&interval===+btn.dataset.gap));
    }
    $('tmStart').disabled=waiting||(!running&&!!problem);
    $('tmStart').classList.toggle('stop',running);
-   txt('tmHelp',running?'仅在塔科夫前台运行。切出游戏暂停，停止后不再采集。':problem||'点击后才会启动。按键和回收仅限定位功能。');
-   txt('tmTimer',running?'上传已启动':'未启动');$('tmTimer').classList.toggle('on',running);
-   txt('tmStart',running?'停止自动上传':waiting?'正在处理…':'开始自动上传');
+   txt('tmHelp',manual?(running?'仅响应口令或已允许的队友请求，切到后台不补拍。':problem||'只在收到请求时触发，启动后不定时采样。'):running?'仅在塔科夫前台运行。切出游戏暂停，停止后不再采集。':problem||'点击后才会启动。按键和回收仅限定位功能。');
+   txt('tmTimer',running?(manual?'仅按需':'上传已启动'):'未启动');$('tmTimer').classList.toggle('on',running);
+   txt('tmStart',running?(manual?'停止按需上传':'停止自动上传'):waiting?'正在处理…':manual?'开始按需上传':'开始自动上传');
    txt('tmBytes','每次 '+($('tmYaw').checked?'最多 16':'14')+' 字节位置数据');
    txt('tmDir',folder||'尚未选择');
  }
@@ -157,7 +200,7 @@
    txt('teamTag',window.placement?.state.general?'停用':demo?'示例':!enabled?'关':running?'上传中':'开');
    txt('teamState',demo?'本机预览':!enabled?'已关闭':running?'上传中':'接收已开启');
    $('teamState').classList.toggle('on',enabled);$('teamTag').classList.toggle('on',enabled);
-   txt('teamExplain',demo?'本机示例使用虚拟坐标，不会加入房间或触发截图。':!enabled?'进房不会截图。开启后可以查看队友，上传自己的位置需另行启动。':running?'正在按设定间隔采样。关闭此功能时，报点和回看继续可用。':'只接收队友位置，定位功能不会截图。');
+   txt('teamExplain',demo?'本机示例使用虚拟坐标，不会加入房间或触发截图。':!enabled?'进房不会截图。开启后可以查看队友，上传自己的位置需另行启动。':running?(demandOnly()?'仅在收到口令或已允许的队友请求时更新。':'正在按设定间隔采样。关闭此功能时，报点和回看继续可用。'):'只接收队友位置，定位功能不会截图。');
    txt('tmMapName',demo||linked?m.name:'小队视图');
    txt('tmType',demo?'本机示例':linked?'第 '+roomState.epoch+' 局':'未连接');
    $('tmType').classList.toggle('demo',demo);
@@ -205,13 +248,23 @@
    send('enable',{value:!enabled});
  };
  $('tmPick').onclick=()=>send('folder');
- for(const el of document.querySelectorAll('[data-gap]'))el.onclick=()=>{$('tmGap').value=el.dataset.gap;form()};
- for(const id of ['tmGap','tmKey','tmBound','tmYaw'])$(id).oninput=()=>{if(id==='tmKey')$('tmBound').checked=false;form()};
+ $('tmDemand').onclick=()=>{
+   const gap=+$('tmGap').value;
+   if(!Number.isInteger(gap)||gap<2||gap>120)$('tmGap').value='5';
+   flag('tmDemand',!demandOnly());$('tmBound').checked=false;form()
+ };
+ for(const el of document.querySelectorAll('[data-gap]'))el.onclick=()=>{
+   if(demandOnly()||$('tmGap').value!==el.dataset.gap)$('tmBound').checked=false;
+   flag('tmDemand',false);
+   $('tmGap').value=el.dataset.gap;form()
+ };
+ for(const id of ['tmGap','tmKey','tmBound','tmYaw','tmRespond'])$(id).oninput=()=>{if(id!=='tmBound')$('tmBound').checked=false;form()};
  $('tmStart').onclick=()=>{
    if(!native||waiting||inDemo)return;
    if(!running&&canStart()){form();return}
+   const acceptRefresh=$('tmRespond').checked&&!$('tmRespond').disabled;
    waiting=true;form();status('');
-   if(running)send('stop');else send('start',{key:+$('tmKey').value,interval:+$('tmGap').value,heading:$('tmYaw').checked,confirmed:$('tmBound').checked});
+   if(running)send('stop');else send('start',{key:+$('tmKey').value,interval:+$('tmGap').value,heading:$('tmYaw').checked,acceptRefresh,onDemand:demandOnly(),confirmed:$('tmBound').checked});
  };
  $('tmFill').onclick=()=>{$('tmFilename').value=sample;status('',false,'tmParsing')};
  $('tmParse').onclick=()=>{
@@ -424,7 +477,7 @@
     case 'point':
       if(!enabled||inDemo||!roomState||m.map!==roomState.map||m.epoch!==roomState.epoch||!members().some(v=>v.id===m.id&&v.enabled))return;
       if(m.id===slot()&&!running)return;
-      positions.set(m.id,{x:m.x,y:m.y,z:m.z,yaw:m.yaw,stamp:performance.now()-m.age});sync();break;
+      positions.set(m.id,{x:m.x,y:m.y,z:m.z,yaw:m.yaw,stamp:performance.now()-m.age});pointReceived();break;
     case 'withdraw':if(!inDemo){positions.delete(m.id);sync()}break;
     case 'parsed':
       status(m.invalid?'无法识别。请只粘贴原生 PNG 文件名。':'X '+m.x+' · Y '+m.y+' · Z '+m.z+(m.yaw==null?' · 无水平朝向':' · 朝向 '+m.yaw.toFixed(1)+'°（+Z 为 0°）'),!!m.invalid,'tmParsing');break;
@@ -441,10 +494,10 @@
    window.dispatchEvent(new CustomEvent('squad-event',{detail:m}));
  }
  if(native){bridge.addEventListener('message',e=>receive(e.data));send('ready')}
- window.squadUI={native,send,openRoom,teamOpen:()=>enabled,mapMode:()=>mapView,nearMode:()=>near,refreshForm:form,setMapMode:(v,n)=>{mapView=v;near=n;sync()},room:()=>roomState,renderMini:()=>({players:inDemo||!enabled?[]:points(),slot:slot(),area:area(),mapView})};
+ window.squadUI={native,send,openRoom,teamOpen:()=>enabled,isUploading:()=>running,demandOnly,mapMode:()=>mapView,nearMode:()=>near,refreshForm:form,setMapMode:(v,n)=>{mapView=v;near=n;sync()},room:()=>roomState,renderMini:()=>({players:inDemo||!enabled?[]:points(),slot:slot(),area:area(),mapView})};
  selectRoom('create');activate(location.hash==='#team'?'team':'report');
  if(location.hash==='#demo'){activate('team');demo()}
- document.addEventListener('visibilitychange',redraw);atlas.addEventListener('close',redraw);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});atlas.addEventListener('close',sync);
  new ResizeObserver(()=>redraw()).observe($('tmPlace'));
  setInterval(()=>{
    if(!enabled&&!inDemo)return;
@@ -453,7 +506,8 @@
      const t=now-demoStarted;
      for(const [n,p] of positions)p.stamp=now-([0,400,2200,16600][n]+t%5000);
    }
-   if(!inDemo)for(const [n,p] of positions)if(now-p.stamp>=180000){positions.delete(n);sync()}
-   redraw();
+   let expired=false;
+   if(!inDemo)for(const [n,p] of positions)if(now-p.stamp>=180000){positions.delete(n);expired=true}
+   if(expired)sync();else if(positions.size)redraw();
  },500);
 })();

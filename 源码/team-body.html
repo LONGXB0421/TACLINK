@@ -47,6 +47,12 @@
         <span id="tmMapNote"></span>
         <span id="tmAxes"></span>
       </div>
+      <div class="tm-sync" id="tmSync" hidden>
+        <div class="tm-mic-icon" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg></div>
+        <div class="tm-sync-info"><div><strong id="tmSpeechTitle">更新位置</strong><span class="tm-tag" id="tmSpeechState">未监听</span></div>
+          <small id="tmSpeechNote" role="status">用自己的麦克风说出口令，通知队友刷新。</small></div>
+        <button id="tmSyncOpen" class="ghost">语音同步</button>
+      </div>
       <div class="tm-roster" id="tmRoster" hidden></div>
       <div class="tm-bottom">
         <div id="tmCount">当前没有位置数据</div>
@@ -66,17 +72,18 @@
           </label>
           <label class="field">专用截图键<select id="tmKey"></select></label>
         </div>
-        <div class="tm-options"><button data-gap="3">3 秒</button><button data-gap="5" aria-pressed="true">5 秒</button><button data-gap="10">10 秒</button><button data-gap="30">30 秒</button></div>
+        <div class="tm-options"><button data-gap="3">3 秒</button><button data-gap="5" aria-pressed="true">5 秒</button><button data-gap="10">10 秒</button><button data-gap="30">30 秒</button><button id="tmDemand" type="button" aria-pressed="false" title="只按位置口令或已允许的队友请求采样">仅按需</button></div>
         <div class="tm-folder">
           <div class="split"><label for="tmPick">塔科夫原生截图目录</label><button id="tmPick">选择目录</button></div>
           <span id="tmDir">尚未选择</span>
         </div>
         <label class="switch"><input id="tmYaw" type="checkbox">额外分享我的朝向<span class="faint">+2 字节</span></label>
+        <label class="switch tm-respond"><input id="tmRespond" type="checkbox" checked>响应队友刷新<span class="faint">仅在上传中</span></label>
         <div class="tm-safe">
           <strong id="tmBytes">每次 14 字节位置数据</strong>
           <small>不发送定位图、文件名或目录。房间确认后，仅将本轮可确认的定位图移入回收站，归属不明时保留。不要同时手动截图。</small>
         </div>
-        <label class="switch tm-consent"><input id="tmBound" type="checkbox">我已核对游戏规则并绑定专用截图键，同意定时触发和自动回收定位图</label>
+        <label class="switch tm-consent"><input id="tmBound" type="checkbox">我已绑定专用键，同意按上述设置触发并回收定位图。自动截图和提取坐标存在封号风险。</label>
         <button class="primary" id="tmStart" disabled>开始自动上传</button>
         <small id="tmHelp">请先开启队友位置。只看队友无需设置上传。</small>
         <p role="status" id="tmStatus"></p>
@@ -93,6 +100,26 @@
   </div>
   <footer><span>时间表示上一次采样距今的秒数。移动后位置可能已改变。</span><span>关闭本功能不会退出房间或清空报点。</span></footer>
 </main>
+<dialog id="tmVoiceDlg" aria-labelledby="tmVoiceTitle">
+  <div class="titlebar"><h2 id="tmVoiceTitle">语音同步位置</h2><button class="ghost" id="tmVoiceClose" aria-label="关闭位置口令设置">×</button></div>
+  <div class="dialogMain">
+    <label class="switch"><input id="tmVoiceOn" type="checkbox" checked>启用位置口令<span class="faint">本机离线识别</span></label>
+    <label class="field">位置口令<input id="tmCommand" maxlength="10" value="更新位置" autocomplete="off" placeholder="4 至 10 个汉字"></label>
+    <small>单独说出口令，刷新自己和同意响应的队友位置。只接收时也能请求队友刷新。不会发送报点图或录音。</small>
+    <div class="tm-mic-field">
+      <label class="field">本机麦克风<select id="tmMic" aria-label="位置口令麦克风" disabled><option>请选择自己的麦克风</option></select></label>
+      <button id="tmMicFind" class="ghost">刷新设备</button>
+    </div>
+    <div class="tm-talk-card">
+      <div class="split"><strong id="tmMicStatus">麦克风已关闭</strong><span class="tm-tag" id="tmMicFilter">离线中文</span></div>
+      <div class="tm-meter" id="tmMicLevel" hidden><i></i></div>
+      <small id="tmTalkHint"></small>
+    </div>
+    <small>开启语音报点后共用同一麦克风和声纹设置。单独开麦只听位置口令，进房时不会自动开麦。</small>
+    <small id="tmValidation" role="status"></small>
+    <div class="tm-talk-actions"><button id="tmVoiceSave">保存设置</button><button class="primary" id="tmTalk" disabled>仅开启位置口令</button></div>
+  </div>
+</dialog>
 <div id="tmQuick" hidden><canvas id="tmSmall" aria-label="队友位置预览"></canvas><div id="tmQuickText"></div></div>
 <dialog id="netRoom" aria-labelledby="netHeading">
   <div class="titlebar"><h2 id="netHeading">小队房间</h2><button class="ghost" id="netClose" aria-label="关闭房间设置">×</button></div>

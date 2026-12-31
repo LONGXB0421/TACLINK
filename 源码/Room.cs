@@ -90,6 +90,8 @@ namespace Squad {
         public long LastCmd;
         public int Cmds;
         public int LastSeq=-1;
+        public bool RefreshCapable;
+        public int RefreshWatch;
         public Link(TcpClient client,string pin):this(client.GetStream(),pin){
             socket=client;client.NoDelay=true;
         }
@@ -123,6 +125,12 @@ namespace Squad {
             if(Out==null)WriteFrame(bytes,0);
             else Out.Add(bytes);
         }
+        // A refresh is a short-lived hint, never a queued action to replay after congestion.
+        public bool SendFresh(object value,Func<bool> current=null){
+            long started=Stopwatch.GetTimestamp();
+            return Out!=null&&Out.Add(Encoding.UTF8.GetBytes(Data.Json(value)),null,()=>
+                Stopwatch.GetTimestamp()-started<Stopwatch.Frequency*3/2&&(current==null||current()));
+        }
         public byte[] Read(int max=ReportPacket.Max){
             int l=tls.ReadByte(),h=tls.ReadByte();
             if(l<0||h<0)throw new EndOfStreamException();
@@ -155,6 +163,7 @@ namespace Squad {
         readonly Stopwatch clock=Stopwatch.StartNew();
         readonly Dictionary<string,Queue<long>> attempts=new Dictionary<string,Queue<long>>();
         int map,epoch=1,waiting;
+        long lastRefresh=-5000;
         bool locked;
         volatile bool closed;
         public readonly string Invite;
@@ -243,7 +252,7 @@ namespace Squad {
             Background(()=>Serve(null,channel));return true;
         }
         object State(Link client){
-            return new{kind="roster",room=title,slot=client.Slot,map=map,epoch=epoch,locked=locked,detail=users.All(u=>u.Detail),
+            return new{kind="roster",room=title,slot=client.Slot,map=map,epoch=epoch,locked=locked,fixRefresh=client.RefreshCapable,detail=users.All(u=>u.Detail),
                 members=users.Select(u=>new{id=u.Slot,name=u.Nick,enabled=u.Enabled,reports=u.Reports}).ToArray()};
         }
         void Roster(){foreach(var c in users)c.Send(State(c));}
@@ -275,7 +284,7 @@ namespace Squad {
                     else if(users.Any(u=>u.Nick==who||host&&u.Slot==1))rejection="该昵称已被使用";
                     else{
                         c.Slot=host?1:Enumerable.Range(2,4).First(s=>users.All(u=>u.Slot!=s));
-                        c.Nick=who;c.Detail=first.Flag("detail");c.Ready();
+                        c.Nick=who;c.Detail=first.Flag("detail");c.RefreshCapable=first.Flag("fixRefresh");c.Ready();
                         users.Add(c);added=true;Interlocked.Decrement(ref waiting);
                         Roster();
                     }
@@ -349,14 +358,36 @@ namespace Squad {
             foreach(var u in users)if(u!=source&&u.Reports)u.Out.Add(packet,done);
             if(!receipt)source.Out.Add(packet);
         }
+        // Only the host assigns the sender and the receiver's current subscription.
+        // This channel has no key, path, audio, image or user-supplied payload.
+        void RefreshControl(Link source,Dictionary<string,object> obj,long now){
+            if(!source.RefreshCapable||!source.Enabled||obj.Num("map")!=map||obj.Num("epoch")!=epoch)return;
+            if(obj.Str("op")=="fixWatch"){
+                int watch=obj.Num("watch");
+                if(watch>=0)source.RefreshWatch=watch;
+                return;
+            }
+            bool merged=now-lastRefresh<5000;
+            int count=0;
+            if(!merged){
+                lastRefresh=now;
+                foreach(var receiver in users){
+                    if(receiver==source||!receiver.Enabled||receiver.RefreshWatch<=0)continue;
+                    int watch=receiver.RefreshWatch;
+                    if(receiver.SendFresh(new{kind="fixRequest",map,epoch,from=source.Slot,watch}))count++;
+                }
+            }
+            source.SendFresh(new{kind="fixReceipt",map,epoch,count,merged});
+        }
         void Control(Link c,Dictionary<string,object> obj){
             var now=clock.ElapsedMilliseconds;
             if(now-c.LastCmd>1000){c.LastCmd=now;c.Cmds=0;}
             if(++c.Cmds>18)throw new InvalidDataException();
             string op=obj.Str("op");
             if(op=="ping"){c.Send(new{kind="pong"});return;}
-            if(op=="enable"){c.Enabled=obj.Flag("value");if(!c.Enabled){c.Out.Discard(0x50);ClearPoint(c.Slot);}Roster();return;}
-            if(op=="clear"){if(c.Enabled)ClearPoint(c.Slot);return;}
+            if(op=="fixWatch"||op=="fixRequest"){RefreshControl(c,obj,now);return;}
+            if(op=="enable"){c.Enabled=obj.Flag("value");if(!c.Enabled){c.RefreshWatch=0;c.Out.Discard(0x50);ClearPoint(c.Slot);}Roster();return;}
+            if(op=="clear"){c.RefreshWatch=0;if(c.Enabled)ClearPoint(c.Slot);return;}
             if(op=="reports"){
                 c.Reports=obj.Flag("value");c.LocalPreview=c.Reports&&obj.Flag("localPreview");
                 c.FirstForward=c.LocalPreview&&obj.Flag("firstForward");
@@ -370,7 +401,8 @@ namespace Squad {
                 if(member!=null){member.Out.Stop();users.Remove(member);CancelReports(member);ClearPoint(member.Slot);}
             }else if(op=="map"&&Data.MapOK(obj.Num("id"))){
                 map=obj.Num("id");epoch=epoch==255?1:epoch+1;
-                foreach(var u in users){u.LastSeq=-1;u.Out.Discard(0x50);}
+                lastRefresh=-5000;
+                foreach(var u in users){u.RefreshWatch=0;u.LastSeq=-1;u.Out.Discard(0x50);}
             }else return;
             Roster();
         }

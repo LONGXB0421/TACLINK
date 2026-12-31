@@ -32,29 +32,39 @@ namespace Squad {
             public float roomWidth{get;set;}
         }
         static readonly Paint[] palette=new JavaScriptSerializer().Deserialize<Paint[]>(Data.Resource("terrainPalette"));
-        static double[] Project(double[] grid,int[] input){
-            var a=new double[input.Length];
-            for(int i=0;i<a.Length;i+=2){
-                a[i]=(input[i]-grid[0])/grid[2];
-                a[i+1]=(grid[1]-input[i+1])/grid[2];
-            }
-            return a;
-        }
+        // Project each coordinate once, at the precision GDI+ uses. A chart
+        // contains immutable geometry only. The active overlay owns its paths.
         internal sealed class Layer {
-            // Owned by the lazy atlas for the life of the app. No per-frame path allocation.
-            internal readonly GraphicsPath Path=new GraphicsPath(FillMode.Alternate);
+            internal readonly string Name;
+            internal readonly PointF[][] Rings;
+            readonly RectangleF[] boxes;
             internal readonly Color Fill,Stroke;
             internal readonly float Width;
-            internal Layer(Paint paint,double[][] rings,bool indoor){
+            internal Layer(Paint paint,int[][] input,double[] grid,bool indoor){
                 bool alt=indoor&&paint.roomFill!=null;
+                Name=paint.layer;
                 Fill=ColorTranslator.FromHtml(alt?paint.roomFill:paint.fill);
                 Stroke=ColorTranslator.FromHtml(alt?paint.roomStroke:paint.stroke);
                 Width=alt?paint.roomWidth:paint.width;
-                foreach(var path in rings){
-                    var points=new PointF[path.Length/2];
-                    for(int i=0;i<points.Length;i++)points[i]=new PointF((float)path[i*2],(float)path[i*2+1]);
-                    Path.AddPolygon(points);
+                Rings=new PointF[input.Length][];boxes=new RectangleF[input.Length];
+                for(int j=0;j<input.Length;j++){
+                    int[] ring=input[j];
+                    var points=Rings[j]=new PointF[ring.Length/2];
+                    float l=float.MaxValue,r=float.MinValue,b=float.MaxValue,t=float.MinValue;
+                    for(int i=0;i<points.Length;i++){
+                        float x=(float)((ring[2*i]-grid[0])/grid[2]),z=(float)((grid[1]-ring[2*i+1])/grid[2]);
+                        points[i]=new PointF(x,z);
+                        l=Math.Min(x,l);r=Math.Max(x,r);b=Math.Min(b,z);t=Math.Max(t,z);
+                    }
+                    boxes[j]=RectangleF.FromLTRB(l,b,r,t);
                 }
+            }
+            internal GraphicsPath Visible(RectangleF area){
+                var result=new GraphicsPath(FillMode.Alternate);
+                // Retain whole rings in source order, including holes and any
+                // polygon which encloses the viewport with all vertices outside.
+                for(int j=0;j<boxes.Length;j++)if(boxes[j].IntersectsWith(area))result.AddPolygon(Rings[j]);
+                return result;
             }
         }
         internal readonly Layer[] Layers;
@@ -67,10 +77,9 @@ namespace Squad {
                 return new object[]{row[0],X(x,z),Z(x,z),row.Length>3?row[3]:0};
             }).ToArray();
             var source=new JavaScriptSerializer().Deserialize<Dictionary<string,int[][]>>(Data.Resource("terrain"+raw.id));
-            var paths=source.ToDictionary(pair=>pair.Key,pair=>pair.Value.Select(path=>Project(raw.grid,path)).ToArray());
             Info=new Data.MapRecord{id=raw.id,name=raw.name,rotation=raw.rotation,pts=labels,
-                bounds=raw.frame,grid=raw.grid,lines=paths};
-            Layers=palette.Where(p=>paths.ContainsKey(p.layer)).Select(p=>new Layer(p,paths[p.layer],raw.grid[2]>=20)).ToArray();
+                bounds=raw.frame,grid=raw.grid};
+            Layers=palette.Where(p=>source.ContainsKey(p.layer)).Select(p=>new Layer(p,source[p.layer],raw.grid,raw.grid[2]>=20)).ToArray();
         }
         static readonly Lazy<MapView>[] catalog=Data.Maps.Select(raw=>new Lazy<MapView>(()=>new MapView(raw))).ToArray();
         internal static MapView For(int id){return catalog[id-1].Value;}
@@ -119,7 +128,12 @@ namespace Squad {
                 return other!=null&&Info==other.Info&&midX==other.midX&&midY==other.midY&&Scale==other.Scale
                     &&centreX==other.centreX&&centreZ==other.centreZ;
             }
-            public void Terrain(Graphics g,int w,int h){
+            public RectangleF Viewport(int w,int h){
+                // Include stroke/antialias margin in screen space.
+                return new RectangleF((float)(centreX-(midX+5)/Scale),(float)(centreZ-(h-midY+5)/Scale),
+                    (w+10)/Scale,(h+10)/Scale);
+            }
+            public void Terrain(Graphics g,int w,int h,GraphicsPath[] paths){
                 g.Clear(Ink(0x0f1a21));
                 double unit=Interval(27);
                 double x0=Math.Floor((centreX-midX/Scale)/unit)*unit,z0=Math.Floor((centreZ-(h-midY)/Scale)/unit)*unit;
@@ -129,11 +143,14 @@ namespace Squad {
                 }
                 var saved=g.Save();
                 using(var matrix=new Matrix(Scale,0,0,-Scale,X(0),Z(0)))g.Transform=matrix;
-                foreach(var layer in MapView.For(Info.id).Layers){
+                var layers=MapView.For(Info.id).Layers;
+                for(int i=0;i<layers.Length;i++){
+                    var path=paths[i];if(path.PointCount==0)continue;
+                    var layer=layers[i];
                     using(var brush=new SolidBrush(layer.Fill))
                     using(var pen=new Pen(layer.Stroke,layer.Width*.85f/Scale)){
                         pen.LineJoin=LineJoin.Round;
-                        g.FillPath(brush,layer.Path);g.DrawPath(pen,layer.Path);
+                        g.FillPath(brush,path);g.DrawPath(pen,path);
                     }
                 }
                 g.Restore(saved);
@@ -142,25 +159,65 @@ namespace Squad {
         // Age text ticks every second. Reuse the static chart until the viewport
         // changes, retaining only the last map at the size actually shown.
         Projection painted;
-        Bitmap terrain;
+        Bitmap terrain,planeImage;
+        Coordinate[] planePoints;
+        bool planeNear;
+        int planeStale,planeHeight;
+        TeamState planeRoster;
+        GraphicsPath[] localPaths;
+        RectangleF coverage;
+        int chartId;
+        void DropPaths(){
+            if(localPaths!=null)foreach(var path in localPaths)if(path!=null)path.Dispose();
+            localPaths=null;chartId=0;
+        }
+#if APP_TESTS
+        internal bool IncludeAllPaths {get;set;}
+#endif
+        GraphicsPath[] TerrainPaths(Projection view,int w,int h){
+            var area=view.Viewport(w,h);
+            if(chartId==view.Info.id&&coverage.Contains(area)&&coverage.Width<=area.Width*3&&coverage.Height<=area.Height*3)
+                return localPaths;
+            DropPaths();
+            // A half-view of slack avoids rebuilding the selection on every step.
+            coverage=area;coverage.Inflate(area.Width*.5f,area.Height*.5f);
+#if APP_TESTS
+            if(IncludeAllPaths)coverage=new RectangleF(-100000,-100000,200000,200000);
+#endif
+            var layers=MapView.For(view.Info.id).Layers;
+            localPaths=new GraphicsPath[layers.Length];
+            for(int i=0;i<layers.Length;i++)localPaths[i]=layers[i].Visible(coverage);
+            chartId=view.Info.id;
+            return localPaths;
+        }
         partial void ClearTerrain(){
+            DropPaths();
             if(terrain!=null)terrain.Dispose();
             terrain=null;painted=null;
+            if(planeImage!=null)planeImage.Dispose();
+            planeImage=null;planePoints=null;planeRoster=null;
+        }
+        // Both backing surfaces are opaque. Never blend a second time over the destination.
+        static void Blit(Graphics target,Bitmap bitmap){
+            var old=target.CompositingMode;
+            target.CompositingMode=CompositingMode.SourceCopy;
+            try{target.DrawImageUnscaled(bitmap,0,0);}
+            finally{target.CompositingMode=old;}
         }
         void DrawTerrain(Graphics g,Projection p,int w,int h){
             if(!p.Matches(painted)){
                 painted=null;
                 if(terrain==null||terrain.Width!=w||terrain.Height!=h){
-                    ClearTerrain();
+                    if(terrain!=null)terrain.Dispose();
                     terrain=new Bitmap(w,h,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                 }
                 using(var bg=Graphics.FromImage(terrain)){
                     bg.SmoothingMode=SmoothingMode.AntiAlias;
-                    p.Terrain(bg,w,h);
+                    p.Terrain(bg,w,h,TerrainPaths(p,w,h));
                 }
                 painted=p;
             }
-            g.DrawImageUnscaled(terrain,0,0);
+            Blit(g,terrain);
         }
         static string Landmark(Data.MapRecord m,Coordinate p){
             string title=null;double best=double.MaxValue;
@@ -189,6 +246,54 @@ namespace Squad {
             using(var fmt=new StringFormat(StringFormatFlags.NoWrap)){
                 fmt.LineAlignment=StringAlignment.Center;fmt.Alignment=align;fmt.Trimming=StringTrimming.EllipsisCharacter;
                 using(var brush=new SolidBrush(ink))g.DrawString(t,f,brush,r,fmt);
+            }
+        }
+        // Only the seconds change between samples. Cache a single frame without
+        // ages, not one per player or second. Redraw at the 15-second fade boundary.
+        void PaintFrame(Graphics g,int w,int h,long time,Coordinate[] all,int line,int plane,bool near,float px,float right){
+            if((long)w*h>1500000){
+                DrawStatic(g,w,h,time,all,line,plane,near,px,right);return;
+            }
+            int stale=0;
+            bool changed=planePoints==null||planePoints.Length!=all.Length||planeNear!=near||
+                planeRoster!=team||planeHeight!=plane;
+            for(int i=0;i<all.Length;i++){
+                Coordinate pt=all[i];
+                if(time-pt.at>=15000)stale|=1<<pt.id;
+                if(!changed){
+                    Coordinate was=planePoints[i];
+                    changed=was.id!=pt.id||was.x!=pt.x||was.z!=pt.z||was.y!=pt.y||was.yaw!=pt.yaw;
+                }
+            }
+            if(planeImage==null||planeImage.Width!=w||planeImage.Height!=h){
+                if(planeImage!=null)planeImage.Dispose();
+                planeImage=new Bitmap(w,h,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                changed=true;
+            }
+            if(changed||stale!=planeStale){
+                using(var canvas=Graphics.FromImage(planeImage)){
+                    canvas.SmoothingMode=SmoothingMode.AntiAlias;
+                    canvas.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
+                    DrawStatic(canvas,w,h,time,all,line,plane,near,px,right);
+                }
+                planePoints=all;planeNear=near;planeStale=stale;planeRoster=team;planeHeight=plane;
+            }
+            Blit(g,planeImage);
+        }
+        void DrawStatic(Graphics g,int w,int h,long time,Coordinate[] all,int line,int plane,bool near,float px,float right){
+            g.Clear(Ink(0x0e1715));
+            if(plane>0)DrawPlane(g,w,plane,time,all,near);
+            Coordinate me;dots.TryGetValue(team.slot,out me);
+            using(var normal=Face(px))
+            using(var name=Face(px,true)){
+                float column=Math.Min(w*.33f,px*9.4f);
+                for(int i=0;i<all.Length;i++){
+                    var pt=all[i];int y=plane+4+i*line;
+                    int alpha=time-pt.at>=15000?146:255;
+                    var col=Color.FromArgb(alpha,ColorFor(pt.id,team.slot));
+                    TextRow(g,pt.id+"  "+Name(pt.id),name,col,new RectangleF(8,y,column-10,line),StringAlignment.Near);
+                    TextRow(g,Distance(Data.Maps[team.map-1],me,pt),normal,Color.FromArgb(alpha,226,237,232),new RectangleF(column,y,w-column-right-6,line),StringAlignment.Near);
+                }
             }
         }
         void DrawPlane(Graphics g,int w,int h,long time,Coordinate[] all,bool near){
@@ -292,29 +397,26 @@ namespace Squad {
             int w=size.Width,h=size.Height;
             if(w<=0||h<=0)return;
             g.SmoothingMode=SmoothingMode.AntiAlias;g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;
-            g.Clear(Ink(0x0e1715));
             if(team==null||dots.Count==0){
+                g.Clear(Ink(0x0e1715));
                 using(var label=Face(13))TextRow(g,"等待队友分享位置",label,Ink(0xc5dace),new RectangleF(0,0,w,h),StringAlignment.Center);
                 return;
             }
-            var all=dots.Values.OrderBy(t=>t.id).ToArray();
-            Coordinate me;dots.TryGetValue(team.slot,out me);
+            var all=new Coordinate[dots.Count];
+            for(int id=1,i=0;id<=5;id++){
+                Coordinate pt;if(dots.TryGetValue(id,out pt))all[i++]=pt;
+            }
             int line=Math.Min(OverlaySettings.TeamRow(w),Math.Max(1,(h-8)/all.Length));
             int plane=map?h-line*all.Length-8:0;
-            if(plane>=72&&w>=150)DrawPlane(g,w,plane,time,all,near);else plane=0;
+            if(plane<72||w<150)plane=0;
             float px=Limit(line*.55f,10,20);
-            using(var normal=Face(px))
-            using(var name=Face(px,true))
             using(var age=Face(px*.96f)){
-                float right=Math.Max(57,age.Size*4.75f),column=Math.Min(w*.33f,px*9.4f);
+                float right=Math.Max(57,age.Size*4.75f);
+                PaintFrame(g,w,h,time,all,line,plane,near,px,right);
                 for(int i=0;i<all.Length;i++){
-                    var pt=all[i];
-                    long elapsed=Math.Max(0,time-pt.at);
+                    long elapsed=Math.Max(0,time-all[i].at);
                     int alpha=elapsed>=15000?146:255;
                     int y=plane+4+i*line;
-                    var col=Color.FromArgb(alpha,ColorFor(pt.id,team.slot));
-                    TextRow(g,pt.id+"  "+Name(pt.id),name,col,new RectangleF(8,y,column-10,line),StringAlignment.Near);
-                    TextRow(g,Distance(Data.Maps[team.map-1],me,pt),normal,Color.FromArgb(alpha,226,237,232),new RectangleF(column,y,w-column-right-6,line),StringAlignment.Near);
                     TextRow(g,elapsed/1000+"秒前",age,Color.FromArgb(alpha,177,201,191),new RectangleF(w-right-6,y,right,line),StringAlignment.Far);
                 }
             }

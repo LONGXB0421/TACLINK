@@ -164,12 +164,57 @@ namespace Squad {
             }
         }
         static readonly ImageCodecInfo Codec=ImageCodecInfo.GetImageEncoders().First(i=>i.MimeType=="image/jpeg");
-        static byte[] Encode(Bitmap dst,long quality,out long bytes){
-            using(var output=new MemoryStream(64000))
+        // GDI+ can emit a very large JPEG on the first try. Only the prefix that
+        // could fit in a packet is useful. Count every byte for the next quality
+        // estimate, and reuse this bounded write-only stream within one shot.
+        sealed class JpegOutput:Stream {
+            byte[] prefix;
+            long length,pos;
+            public override bool CanRead{get{return false;}}
+            public override bool CanSeek{get{return true;}}
+            public override bool CanWrite{get{return true;}}
+            public override long Length{get{return length;}}
+            public override long Position{
+                get{return pos;}
+                set{if(value<0)throw new ArgumentOutOfRangeException("value");pos=value;}
+            }
+            public override void Flush(){}
+            public override int Read(byte[] buffer,int offset,int count){throw new NotSupportedException();}
+            public override long Seek(long offset,SeekOrigin origin){
+                if(origin!=SeekOrigin.Begin&&origin!=SeekOrigin.Current&&origin!=SeekOrigin.End)
+                    throw new ArgumentOutOfRangeException("origin");
+                Position=checked(offset+(origin==SeekOrigin.End?length:origin==SeekOrigin.Current?pos:0));
+                return pos;
+            }
+            public override void SetLength(long value){
+                if(value<0)throw new ArgumentOutOfRangeException("value");
+                if(value>length&&length<ReportPacket.MaxJpeg&&prefix!=null)
+                    Array.Clear(prefix,(int)length,(int)Math.Min(value,ReportPacket.MaxJpeg)-(int)length);
+                length=value;if(pos>length)pos=length;
+            }
+            public override void Write(byte[] source,int offset,int count){
+                if(source==null)throw new ArgumentNullException("source");
+                if(offset<0||count<0||offset>source.Length-count)throw new ArgumentOutOfRangeException();
+                if(count==0)return;
+                if(pos<ReportPacket.MaxJpeg){
+                    if(prefix==null)prefix=new byte[ReportPacket.MaxJpeg];
+                    if(pos>length)SetLength(pos);
+                    Buffer.BlockCopy(source,offset,prefix,(int)pos,Math.Min(count,prefix.Length-(int)pos));
+                }
+                pos=checked(pos+count);if(pos>length)length=pos;
+            }
+            public byte[] Finish(){
+                if(length<=0||length>ReportPacket.MaxJpeg||prefix==null)return null;
+                var result=new byte[(int)length];Buffer.BlockCopy(prefix,0,result,0,result.Length);
+                return result;
+            }
+        }
+        static byte[] Encode(JpegOutput output,Bitmap dst,long quality,out long bytes){
+            output.SetLength(0);
             using(var settings=new EncoderParameters(1)){
                 settings.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,quality);
                 dst.Save(output,Codec,settings);bytes=output.Length;
-                return bytes<=ReportPacket.MaxJpeg?output.ToArray():null;
+                return output.Finish();
             }
         }
         static void Draw(Graphics g,Bitmap image,Rectangle dest,Rectangle src){
@@ -208,6 +253,9 @@ namespace Squad {
             }finally{dst.UnlockBits(bits);}
         }
         public static byte[] Shrink(Bitmap original,bool detail=false){
+            using(var output=new JpegOutput())return Shrink(original,detail,output);
+        }
+        static byte[] Shrink(Bitmap original,bool detail,JpegOutput output){
             double unit=Math.Min(original.Width/16d,original.Height/9d);
             int w=(int)Math.Round(unit*16),h=(int)Math.Round(unit*9);
             var source=new Rectangle((original.Width-w)/2,(original.Height-h)/2,w,h);
@@ -216,21 +264,21 @@ namespace Squad {
                 using(var g=Graphics.FromImage(dst))Draw(g,original,new Rectangle(0,0,width,height),source);
                 if(!HasPicture(dst))return null;
                 long bytes;
-                byte[] jpeg=Encode(dst,width==1152||!detail?76:84,out bytes);
+                byte[] jpeg=Encode(output,dst,width==1152||!detail?76:84,out bytes);
                 if(jpeg!=null)return jpeg;
                 // For highly textured frames the lower resolution preserves more useful
                 // contrast than driving a 1152-wide JPEG below quality 25.
-                if(width==1152&&bytes>138000)return Shrink(original,false);
+                if(width==1152&&bytes>138000)return Shrink(original,false,output);
                 if(bytes>90000)ProtectCentre(dst);
                 long next=bytes<=68000?68:bytes<=78000?55:bytes<=90000?47:bytes<=101000?43:
                     bytes<=114000?33:bytes<=138000?25:bytes<=190000?19:13;
-                jpeg=Encode(dst,next,out bytes);
+                jpeg=Encode(output,dst,next,out bytes);
                 if(jpeg!=null)return jpeg;
                 long last=Math.Min(next-5,(long)(next*50500/bytes));
-                jpeg=Encode(dst,Math.Max(12,last),out bytes);
+                jpeg=Encode(output,dst,Math.Max(12,last),out bytes);
                 if(jpeg!=null)return jpeg;
-                if(width>768)return Shrink(original,false);
-                return Encode(dst,9,out bytes);
+                if(width>768)return Shrink(original,false,output);
+                return Encode(output,dst,9,out bytes);
             }
         }
     }

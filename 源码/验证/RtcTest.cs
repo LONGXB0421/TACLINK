@@ -126,6 +126,10 @@ namespace Squad{
             await WaitJS("feed.length===2&&feed.some(p=>p.self&&p.status==='已转发')&&feed.some(p=>!p.self&&p.type==='口令')","restore synchronizes both WebRTC photos and receipt");
             await JS("$('teamTab').click();$('tmEnable').click()");
             await Until(()=>mapOverlay.Count>0,"only coordinates received over WebRTC",18000);
+            await Task.Delay(2050); // respect the same gap as the local acquisition owner
+            Check(link.SupportsRefresh&&link.RequestRefresh()&&!link.RequestRefresh(),"single host refresh, rapid repeat merged");
+            await WaitJS("squadUI.renderMini().players.some(p=>p.id===2&&p.x===24)&&$('tmSpeechNote').textContent.includes('1 名队友')","fresh guest coordinate and refresh receipt over WebRTC");
+            Check(shots.Count==2&&uploader==null&&listener==null,"refresh independent of reports and local sensors");
             await JS("$('reportTab').click();$('undo').click()");
             await Until(()=>!shots.Any(s=>s.Serial==90501),"host retraction processed");
             await Until(()=>File.Exists(Path.Combine(root,"PeerReceived.tmp")),"guest received retraction");
@@ -140,9 +144,15 @@ namespace Squad{
             await WaitJS("feed.length===2&&feed.some(p=>p.self&&p.status==='已转发')&&feed.some(p=>!p.self&&p.image.naturalWidth===1152)","guest panel retains the full HD image after sending");
             await JS("$('teamTab').click();$('tmEnable').click()");
             await WaitJS("squadUI.room().members.every(m=>m.enabled)","both agreed to location");
-            var p=link;
+            var p=link;int prompts=0;
+            int watch=p.WatchRefresh(()=>Interlocked.Increment(ref prompts),p.Map,p.Epoch);
+            Check(watch>0,"guest registered for refresh");
             bool ack=await Task.Run(()=>p.Offer(new Fix{X=10,Y=4,Z=7,Yaw=192},p.Map,p.Epoch,120,false,()=>true));
             Check(ack,"acknowledged synthetic coordinates");
+            await Until(()=>prompts==1,"one request over WebRTC reaches consenting guest");
+            Check(await Task.Run(()=>p.Offer(new Fix{X=24,Y=4,Z=12},p.Map,p.Epoch,115,false,()=>true)),"fresh synthetic coordinates acknowledged");
+            p.UnwatchRefresh(watch);
+            Check(prompts==1,"no duplicate refresh while responding");
             await Until(()=>!shots.Any(s=>s.Serial==90501),"remote withdrawal reached guest");
             File.WriteAllText(Path.Combine(root,"PeerReceived.tmp"),"OK");
             await Until(()=>link==null&&rtc==null&&shots.Count==0,"guest automatically disconnected and history cleared",13500);

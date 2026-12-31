@@ -76,7 +76,7 @@ namespace Squad {
                 if(!mapOverlay.Update(value,liveTime.ElapsedMilliseconds,allow))return false;
                 if(revision!=mapOverlay.Revision)ResetTeamWindow();
                 if(allow&&style.MiniMap)mapOverlay.WarmChart();
-                refresh=true;return true;
+                nextTeamPaint=0;return true;
             }catch{return false;}
         }
         void ReadOptions(Dictionary<string,object> msg){
@@ -93,7 +93,7 @@ namespace Squad {
             reportGeneration++;reporting=turnOn;ConfigureMouse();lastTrigger=-1200;
             if(turnOn)Task.Run(()=>{if(reporting)FrameGrab.Warm();});
             if(!turnOn){
-                localTrial=false;StopListening();
+                localTrial=false;if(!positionMic)StopListening();
                 Task.Run(()=>{if(!reporting)FrameGrab.Release();});
                 if(display!=null)display.Hide();
                 foreach(var shot in shots)shot.Dispose();shots.Clear();
@@ -101,7 +101,7 @@ namespace Squad {
             }
             if(link!=null&&link.Connected)link.SetReporting(turnOn);
             PollMode();
-            Publish(new{kind="reports",value=reporting,trial=localTrial});
+            Publish(new{kind="reports",value=reporting,trial=localTrial,positionOnly=positionMic});
         }
         void LiveNotice(string message,bool bad){
             Publish(new{kind="liveInfo",message=message,bad=bad});
@@ -337,7 +337,7 @@ namespace Squad {
             AdvanceReports(now);
             if(mapOverlay.Count>0&&now>=nextTeamExpiry){
                 int before=mapOverlay.Count;mapOverlay.Expire(now);nextTeamExpiry=now+1000;
-                if(before!=mapOverlay.Count)refresh=true;
+                if(before!=mapOverlay.Count)nextTeamPaint=0;
             }
             var h=ForegroundGame.Active();
             if(h!=checkedWindow||now-checkedAt>500){

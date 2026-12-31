@@ -5,10 +5,11 @@
  const target=window.placement.state;
  let trial=false,exercise=false,live=false,mic=false,version=0,lastImage=-1,pending=Promise.resolve(),lastOptions='',lastInfo=0;
  let starting=false,voicePending=false,findingMic=false,micIssue='';
- let preferred='',devices=[],calibrating=false,recommendation=0,confirmErase=false;
+ let lastRound=0,preferred='',devices=[],calibrating=false,recommendation=0,confirmErase=false;
  const input=$('micInput'),dialog=$('calibration');
  function voiceOptions(){
    return {deviceKey:preferred,words:$('phrases').value,strictness:+$('speechConfidence').value,
+     syncVoice:tmOn.checked,syncWord:tmCmd.value.trim(),onDemand:app.demandOnly(),acceptRefresh:$('tmRespond').checked,
      voiceLead:+$('voiceLead').value,verifySpeaker:$('verifySpeaker').checked,voiceStart:$('voiceStart').checked};
  }
  function listMics(){
@@ -21,6 +22,7 @@
    input.replaceChildren(new Option(missing?'已保存设备未连接':choices.length?'请选择自己的麦克风':'未找到实体麦克风',''));
    for(const [i,m] of choices.entries())input.add(new Option((i+1)+' · '+m.name,m.key));
    if(!missing)input.value=preferred;
+   tmMic.replaceChildren(...Array.from(input.options,o=>new Option(o.text,o.value)));tmMic.value=input.value;
    input.title=input.selectedOptions[0]?.text||'';
    micIssue=missing?'已选麦克风未连接。不会改用其他设备。':'';
    update();
@@ -28,7 +30,7 @@
  $('micRefresh').onclick=listMics;
  input.onchange=()=>{
    if(preferred!==input.value){$('verifySpeaker').checked=false;$('voiceStart').checked=false}
-   preferred=input.value;micIssue='';input.title=input.selectedOptions[0]?.text||'';update();
+   tmMic.value=input.value;preferred=input.value;micIssue='';input.title=input.selectedOptions[0]?.text||'';update();
  };
  $('voiceStart').onchange=update;
  $('aimFire').onchange=options;$('imageDetail').onchange=options;
@@ -41,7 +43,56 @@
  }
  for(const tab of $('settingsTabs').querySelectorAll('button'))tab.onclick=()=>settingsTab(tab.dataset.settings);
  $('settingsTabs').hidden=false;settingsTab('triggerSettings');
+ const tmDialog=$('tmVoiceDlg'),tmMic=$('tmMic'),tmCmd=$('tmCommand'),tmOn=$('tmVoiceOn');
+ let positionOnly=false,positionSummary='',positionNoteTimer=0;
+ function syncFeedback(message='',error=false){
+    txt('tmValidation',message);$('tmValidation').classList.toggle('error',error);
+ }
+ function syncSummary(value=''){
+    clearTimeout(positionNoteTimer);positionSummary=value;drawSyncVoice();
+    if(value)positionNoteTimer=setTimeout(()=>{positionSummary='';drawSyncVoice()},12000);
+ }
+ function drawSyncVoice(){
+    const busy=mic||voicePending||calibrating,selected=!!input.value&&!findingMic;
+    const joined=!!app.room(),active=app.teamOpen()&&joined&&!target.general;
+    const enabled=tmOn.checked,heard=enabled&&active&&mic&&!calibrating;
+    const word=tmCmd.value.trim();
+    const issue=!enabled?'已关闭位置口令':!joined?'请先创建或加入房间':!active?'请先开启队友位置':
+      !app.room().fixRefresh?'旧版房主只支持本机提前采样':!app.isUploading()?'只接收 · 可请求队友刷新，本机不截图':
+      $('tmRespond').checked?(app.demandOnly()?'只按需更新 · 已允许队友请求':'响应队友刷新 · 定时上传继续'):app.demandOnly()?'仅本人口令触发采样':'仅本人可提前刷新 · 定时上传继续';
+    txt('tmSpeechTitle',word||'位置口令');
+    txt('tmSpeechState',heard?'正在监听':!enabled?'已停用':voicePending?'准备中':'未监听');
+    $('tmSync').classList.toggle('listening',heard);$('tmSpeechState').classList.toggle('on',heard);
+    txt('tmSpeechNote',positionSummary||(heard?'游戏前台单独说出口令 · '+issue:!active||!enabled?issue:'在语音同步中开麦，或共用报点麦克风'));
+    tmCmd.disabled=busy||!enabled;tmOn.disabled=busy;
+    tmMic.disabled=busy||findingMic||!devices.length;
+    $('tmMicFind').disabled=busy||findingMic;
+    $('tmVoiceSave').disabled=voicePending||calibrating;
+    $('tmTalk').disabled=voicePending||calibrating||(!mic&&(!active||!enabled||!selected||!word));
+    txt('tmTalk',voicePending?'正在准备…':mic?(positionOnly?'关闭位置麦克风':'关闭共用麦克风'):'仅开启位置口令');
+    $('tmTalk').classList.toggle('stop',mic);
+    txt('tmMicStatus',calibrating?'校准中':voicePending?'正在准备麦克风':mic?positionOnly?'仅监听位置口令':heard?'共用报点麦克风':'语音报点已开':findingMic?'查找中':'麦克风已关闭');
+    txt('tmMicFilter',$('verifySpeaker').checked?'声纹过滤':'离线中文');
+    visible('tmMicLevel',mic&&!calibrating);
+    txt('tmTalkHint',micIssue||(!busy&&!selected?'请选择自己的实体麦克风。':heard?issue+'。关闭麦克风后可修改口令。':issue+'。'));
+    $('tmTalkHint').classList.toggle('error',!!micIssue);
+ }
+ $('tmSyncOpen').onclick=()=>{syncFeedback();drawSyncVoice();tmDialog.showModal()};
+ $('tmVoiceClose').onclick=()=>tmDialog.close();
+ $('tmMicFind').onclick=listMics;
+ tmMic.onchange=()=>{input.value=tmMic.value;input.onchange();syncFeedback()};
+ tmCmd.oninput=()=>{syncFeedback();drawSyncVoice()};
+ tmOn.onchange=()=>{tmCmd.oninput();app.refreshForm()};
+ $('tmTalk').onclick=()=>{
+   if($('tmTalk').disabled)return;
+   syncFeedback();
+   if(mic&&!positionOnly)$('voiceStart').checked=false;
+   voicePending=true;micIssue='';update();
+   send('speech',{...voiceOptions(),value:!mic,confirmed:!mic,mic:input.value,positionOnly:true});
+ };
+ $('tmVoiceSave').onclick=()=>{syncFeedback();$('saveSetup').click()};
  function updateVoice(missing){
+   drawSyncVoice();
    const busy=mic||voicePending||calibrating,chosen=devices.find(v=>v.key===preferred),set=!!preferred;
    visible('voiceSim',exercise);visible('simTry',exercise);visible('simRewind',exercise);
    visible('aimControl',!exercise);visible('speechCtrl',!exercise);visible('micToggle',live);
@@ -49,7 +100,7 @@
    txt('speechLabel',exercise?'模拟':'离线中文');
    txt('micState',calibrating?'校准中':voicePending?'准备中':mic?'正在监听':findingMic?'查找中':set&&!chosen?'未连接':'已关闭');
    $('micState').classList.toggle('on',mic&&!calibrating);
-   txt('micToggle',voicePending?'正在准备…':mic?'关闭语音报点':'开启语音报点');
+   txt('micToggle',voicePending?'正在准备…':mic?(positionOnly?'关闭位置麦克风':'关闭语音报点'):'开启语音报点');
    $('micToggle').classList.toggle('on',mic);
    $('micToggle').disabled=voicePending||calibrating||missing||(!mic&&(!chosen||findingMic));
    input.disabled=busy||findingMic||!devices.length;
@@ -65,13 +116,14 @@
    const auto=$('voiceStart').checked;
    if(!exercise){
      txt('micHint',auto?'保存后，下次点击开始报点或本机试报会用此设备开麦。':'点击保存可记住设备。启动软件和进房都不会开麦。');
-     voiceMsg(calibrating?'正在本机校准，报点暂停。':voicePending?'正在加载本机中文模型…':mic?'仅监听所选麦克风，声音不上传。':micIssue||
+     voiceMsg(calibrating?'正在本机校准，报点暂停。':voicePending?'正在加载本机中文模型…':mic?(positionOnly?'仅监听位置口令，未开启语音报点。':app.teamOpen()&&tmOn.checked?'位置口令「'+tmCmd.value.trim()+'」只请求坐标，声音不上传。':'仅监听所选麦克风，声音不上传。'):micIssue||
        (missing&&live?'请先选择报点窗口。':!chosen?'仅使用实体麦克风。未选择时仍可按键报点。':live?'麦克风已关闭。校准前请先停止报点。':'选中自动开启并保存，即可一键开始。'),!!micIssue);
    }
  }
  function meter(id,db){$(id).firstElementChild.style.width=Math.min(100,Math.max(0,(db+62)*1.75))+'%'}
  function lastVoice(m){
-   const ok=m.hit?'已触发':m.note;
+   const ok=m.position?m.note:m.hit?'已触发':m.note;
+   if(m.position)syncSummary(m.note);
    $('lastVoice').classList.toggle('matched',!!m.hit);
    const score=m.similarity>=-1?' · 声纹 '+Number(m.similarity).toFixed(2):'';
    txt('lastVoice',(m.word?'「'+m.word+'」':'')+ok+' · 人声 '+m.ms+' ms · 峰值 '+m.db+' dBFS'+score);
@@ -140,7 +192,7 @@
    const key=nice(bindings.fire),fireTip=($('aimFire').checked?'按住右键再点左键，或':'')+'按 '+key;
    txt('liveExplanation',trial?'切到所选窗口，'+fireTip+' 试拍。按住 '+nice(bindings.peek)+' 放大，按 '+nice(bindings.panel)+' 返回。图片只在本机显示。':live&&missing?'已连接房间。选好窗口后才能截取画面和显示悬浮窗。':custom&&!joined?'本机试报无需进房。与队友联机时请先建房或加入房间。':live?fireTip+' 报点。按住 '+nice(bindings.peek)+' 放大，方向键回看，按 '+nice(bindings.panel)+' 返回设置。':joined?($('voiceStart').checked?'开始报点后自动开启已选麦克风。':'点击开始报点后可收发图片。麦克风保持关闭。'):exercise?'自绘画面只在本机演示，不访问桌面和麦克风。':'进房不会截图。对局报点和队友位置可分别开启。');
    txt('shotTitle',trial?'本机试报':exercise?'报点演练':'小队报点');
-   txt('shotMode',live?(missing?'未绑定 · 仅接收':(custom?'指定窗口 · ':'游戏窗口 · ')+(voicePending?'语音准备中':mic?'麦克风已开':$('aimFire').checked?'按键和瞄准开火':'仅按键')):exercise?'离线模拟 · 不截桌面，不开麦':'截图未启动 · 麦克风已关');
+   txt('shotMode',live?(missing?'未绑定 · 仅接收':(custom?'指定窗口 · ':'游戏窗口 · ')+(voicePending?'语音准备中':mic?'麦克风已开':$('aimFire').checked?'按键和瞄准开火':'仅按键')):exercise?'离线模拟 · 不截桌面，不开麦':positionOnly&&mic?'截图未启动 · 仅听位置口令':'截图未启动 · 麦克风已关');
    txt('reportMemo',trial?'试报只保留在内存。结束试报、更换目标或进房后清空。':live?'本机内存最多保留 20 张。关闭对局报点或离开房间即清空。':exercise?'演练画面仅在本机暂存 20 张。':'图片仅在本机保留最近 20 张，退出房间清空。');
    updateVoice(missing);
    if(live){
@@ -164,6 +216,7 @@
  }
  let savedNotice=0;
  function saved(text,error=false){
+   if(tmDialog.open)syncFeedback(text,error);
    window.savingSettings=false;txt('savedInfo',text);
    $('savedInfo').classList.toggle('error',error);visible('savedInfo',true);clearTimeout(savedNotice);
    savedNotice=setTimeout(()=>visible('savedInfo',false),3500);
@@ -173,6 +226,8 @@
    for(const name of ['opacity','size','frame','duration'])$(name).value=data[name];
    $('tmGesture').value=data.teamHold?'hold':'toggle';
    window.placement.restore(data);$('position').value=data.corner;$('timeMode').value=data.stamp;
+   $('tmDemand').setAttribute('aria-pressed',String(!!data.onDemand));
+   tmCmd.value=data.syncWord||'更新位置';tmOn.checked=data.syncVoice!==false;$('tmRespond').checked=data.acceptRefresh!==false;
    $('tmGap').value=data.interval;$('tmKey').value=data.key;$('phrases').value=data.words;
    setLevel(data.strictness??25);preferred=data.deviceKey||'';
    $('voiceStart').checked=!!data.voiceStart;$('verifySpeaker').checked=!!data.verifySpeaker;
@@ -216,9 +271,10 @@
  window.realShotUI=photo;
  function enable(value){
    if(live===value){starting=false;update();return}
-   live=value;version++;starting=false;mic=false;voicePending=false;micIssue='';findingMic=false;
+   live=value;version++;starting=false;
+   if(!positionOnly){mic=false;voicePending=false;micIssue='';findingMic=false}
    visible('lastVoice',false);meter('micMeter',-90);
-   if(value){findingMic=true;voicePending=$('voiceStart').checked}
+   if(value&&!positionOnly){findingMic=true;voicePending=$('voiceStart').checked}
    for(const canvas of [$('live'),$('shotCanvas')]){
      canvas.width=value?1152:viewW;canvas.height=value?648:viewH;
      canvas.getContext('2d').setTransform(canvas.width/viewW,0,0,canvas.height/viewH,0,0);
@@ -268,7 +324,7 @@
  };
  $('micToggle').onclick=()=>{
    if(!live||voicePending||calibrating||!mic&&!input.value)return;
-   if(mic)$('voiceStart').checked=false;
+   if(mic&&!positionOnly)$('voiceStart').checked=false;
    voicePending=true;update();
    send('speech',{...voiceOptions(),value:!mic,confirmed:!mic,mic:input.value});
  };
@@ -279,6 +335,8 @@
    if(mic||voicePending)send('speech',{value:false});
  },true);
  $('defaults').addEventListener('click',()=>{
+    tmOn.checked=true;tmCmd.value='更新位置';tmMic.value='';
+    if(!app.isUploading()){$('tmDemand').setAttribute('aria-pressed','false');$('tmRespond').checked=true;$('tmBound').checked=false}
     preferred='';input.value='';micIssue='';$('voiceStart').checked=false;$('verifySpeaker').checked=false;
     $('voiceLead').value='0';$('aimFire').checked=true;$('imageDetail').value='1';setLevel(25);options();
  });
@@ -381,19 +439,24 @@
     case 'saved':saved($('voiceStart').checked?'已保存。下次开始报点时自动开启所选麦克风。':'已保存。开始报点时麦克风保持关闭。');keyInfo('已保存到本机。');break;
     case 'boardSelection':case 'gallery':case 'picture':case 'retract':case 'pictureStatus':case 'previewDone':accept(m);break;
     case 'micList':showMics(m.choices||[]);break;
-    case 'micStarting':voicePending=true;micIssue='';update();break;
+    case 'micStarting':positionOnly=!!m.positionOnly;voicePending=true;micIssue='';update();break;
     case 'micLost':
-      mic=false;voicePending=false;findingMic=false;micIssue=m.message;
+      mic=false;positionOnly=false;voicePending=false;findingMic=false;micIssue=m.message;
       if(dialog.open)calIdle(m.message);
       update();msg(m.message,true);break;
     case 'microphone':{
-      mic=!!m.value;voicePending=false;findingMic=false;micIssue='';
+      mic=!!m.value;positionOnly=mic&&!!m.positionOnly;voicePending=false;findingMic=false;micIssue='';
       if(mic&&m.calibrate){calibrating=true;calStep(0)}
-      else if(mic){$('voiceStart').checked=true;preferred=m.key||preferred}
+      else if(mic){if(!positionOnly)$('voiceStart').checked=true;preferred=m.key||preferred}
       else if(!dialog.open)calibrating=false;
       update();break;
     }
-    case 'micLevel':meter(calibrating?'calMeter':'micMeter',m.db);break;
+    case 'micLevel':if(tmDialog.open)meter('tmMicLevel',m.db);meter(calibrating?'calMeter':'micMeter',m.db);break;
+    case 'fixReceipt':
+      if(app.teamOpen()&&app.room()?.epoch===m.epoch&&app.room()?.map===m.map)
+         syncSummary((m.merged?'小队 5 秒内的请求已合并':m.count?'已向 '+m.count+' 名队友请求刷新':'本轮没有队友开启响应')+' · 以各自秒数为准');
+      break;
+    case 'timer':drawSyncVoice();break;
     case 'voiceResult':lastVoice(m);break;
     case 'voiceStep':if(dialog.open)calStep(m.step,m.note);break;
     case 'voiceCalibrated':
@@ -411,12 +474,13 @@
     case 'error':
      if(window.savingSettings){saved(m.message,true);break}
      if(dialog.open&&calibrating){calIdle(m.message);break}
-     if(voicePending)micIssue=m.message;
+     if(voicePending){micIssue=m.message;if(!mic)positionOnly=false}
+     if(tmDialog.open)syncFeedback(m.message,true);
      if(voicePending||starting||live){starting=false;findingMic=false;voicePending=false;update();msg(m.message,true)}
      break;
-    case 'disconnected':enable(false);update();if(m.reason)msg(m.reason,true);break;
+    case 'disconnected':if(tmDialog.open)tmDialog.close();syncSummary();enable(false);update();if(m.reason)msg(m.reason,true);break;
     case 'connected':if(exercise)practice(false);update();break;
-    case 'roster':case 'enabled':update();break;
+    case 'roster':case 'enabled':if(!app.teamOpen()||m.kind==='roster'&&lastRound!==m.epoch)syncSummary();if(m.kind==='roster')lastRound=m.epoch;update();break;
    }
  });
  visible('liveControls',true);options();setInterval(()=>{if(live&&!document.hidden&&performance.now()-lastInfo>=500){lastInfo=performance.now();photo()}},500);

@@ -11,6 +11,9 @@ namespace Squad {
         bool Press();
     }
     internal sealed class GameKey:IShotKey{
+#if APP_TESTS
+        internal static IShotKey FixtureKey {get;set;}
+#endif
         readonly ushort virtualKey;
         public GameKey(int fn){
             if(fn<1||fn>12)throw new ArgumentOutOfRangeException("fn");
@@ -28,6 +31,9 @@ namespace Squad {
             [FieldOffset(12)]public uint flags;
         }
         public bool Ready(out string why){
+#if APP_TESTS
+            var fake=FixtureKey;if(fake!=null)return fake.Ready(out why);
+#endif
             why="等待塔科夫处于前台";
             try{
                 IntPtr handle=GetForegroundWindow();uint pid;
@@ -42,7 +48,7 @@ namespace Squad {
         }
         public bool Press(){
 #if APP_TESTS
-            return false;
+            var fake=FixtureKey;return fake!=null&&fake.Press();
 #else
             string reason;
             if(IntPtr.Size!=8||!Ready(out reason))return false;
@@ -144,7 +150,13 @@ namespace Squad {
     }
 
     internal sealed class UploadSession{
-        readonly ManualResetEvent cancel=new ManualResetEvent(false);
+        readonly object timing=new object();
+        readonly Stopwatch timer=Stopwatch.StartNew();
+        volatile bool cancelled;
+        bool busy,early;
+        long lastSample=-2000;
+        int watch;
+        readonly bool acceptsRefresh,onDemand;
         readonly Action<object> publish;
         readonly Peer client;
         readonly int map,round,interval;
@@ -152,24 +164,57 @@ namespace Squad {
         readonly bool withHeading;
         readonly IShotKey key;
         readonly Func<bool> active;
-        public UploadSession(Peer peer,string dir,int seconds,bool heading,IShotKey trigger,Action<object> report,Func<bool> current){
+        public UploadSession(Peer peer,string dir,int seconds,bool heading,IShotKey trigger,Action<object> report,Func<bool> current,bool acceptRefresh=false,bool demand=false){
             if(seconds<2||seconds>120)throw new InvalidDataException("上传间隔为 2 至 120 秒");
             client=peer;directory=dir;interval=seconds;withHeading=heading;
-            key=trigger;map=peer.Map;round=peer.Epoch;active=current;publish=report;
+            key=trigger;map=peer.Map;round=peer.Epoch;active=current;publish=report;acceptsRefresh=acceptRefresh;onDemand=demand;
         }
-        public bool Current(){return !cancel.WaitOne(0)&&active()&&client.Enabled&&client.Map==map&&client.Epoch==round;}
+        public bool Current(){return !cancelled&&active()&&client.Enabled&&client.Map==map&&client.Epoch==round;}
         public void Begin(){
+            if(Current()&&acceptsRefresh)watch=client.WatchRefresh(()=>{Refresh();},map,round);
             var t=new Thread(Work){IsBackground=true,Name="独立定位计时"};t.SetApartmentState(ApartmentState.STA);t.Start();
         }
-        public void Cancel(){cancel.Set();}
+        public void Cancel(){
+            lock(timing){cancelled=true;early=false;Monitor.PulseAll(timing);}
+            client.UnwatchRefresh(watch);
+        }
+        // The owner of this timer alone touches the screenshot key and the file watcher.
+        // A hint can bring one tick forward. It never queues a second shot during acquisition.
+        public string Refresh(){
+            string why;
+            if(!Current())return "本机未上传";
+            if(!key.Ready(out why))return why;
+            lock(timing){
+                if(!Current())return "本机未上传";
+                if(early||busy)return "本机正在采样";
+                if(timer.ElapsedMilliseconds-lastSample<2000)return "已合并本机近期采样";
+                early=true;Monitor.Pulse(timing);
+                return "已请求本机采样";
+            }
+        }
+        bool Next(long due,out bool requested){
+            lock(timing){
+                requested=false;
+                while(Current()){
+                    long left=due-timer.ElapsedMilliseconds;
+                    if(left<=0||early){
+                        requested=early&&left>0;early=false;busy=true;
+                        return true;
+                    }
+                    Monitor.Wait(timing,onDemand?Timeout.Infinite:(int)Math.Min(120000,left));
+                }
+                return false;
+            }
+        }
         void Work(){
             string end="上传已停止";
             try{
                 using(var collector=new Acquisition(directory,key,Current)){
                     int errors=0,ok=0,cleaned=0;
                     string last=null;
-                    while(Current()){
-                        long started=Stopwatch.GetTimestamp();
+                    long due=onDemand?long.MaxValue:0;bool requested;
+                    while(Next(due,out requested)){
+                        long started=timer.ElapsedMilliseconds;
                         var r=collector.Once(map,withHeading,(p,age)=>client.Offer(p,map,round,age,withHeading,Current));
                         if(!Current())break;
                         if(r.Accepted)ok++;
@@ -179,13 +224,20 @@ namespace Squad {
                             publish(new{kind="timer",running=true,info=r.Text,sent=ok,cleaned=cleaned,bytes=r.Size});
                         last=r.Text;
                         if(errors>=3){end="连续 3 次未能安全完成，已暂停。"+r.Text;break;}
-                        long spent=(Stopwatch.GetTimestamp()-started)*1000/Stopwatch.Frequency;
-                        int delay=r.Skipped?500:(int)Math.Max(250,interval*1000-spent);
-                        if(cancel.WaitOne(delay))break;
+                        lock(timing){
+                            busy=false;
+                            if(!r.Skipped){
+                                lastSample=started;
+                                if(!onDemand)due=Math.Max(started+interval*1000L,timer.ElapsedMilliseconds+250);
+                            }else if(!requested)due=timer.ElapsedMilliseconds+500;
+                        }
                     }
                 }
             }catch(Exception){end="目录、文件或房间不可用，已暂停，未做补删";}
-            finally{if(active())publish(new{kind="timer",running=false,info=end});}
+            finally{
+                Cancel();
+                if(active())publish(new{kind="timer",running=false,info=end});
+            }
         }
     }
 }

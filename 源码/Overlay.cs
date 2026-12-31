@@ -212,16 +212,28 @@ namespace Squad {
         public int Count{get{return dots.Count;}}
         public string Name(int which){
             if(team==null)return "队友";
-            var u=team.members.FirstOrDefault(v=>v.id==which);
-            return u==null?"队友":team.slot==which?"我":u.name;
+            foreach(var u in team.members)if(u.id==which)return team.slot==which?"我":u.name;
+            return "队友";
         }
         public bool Update(object msg,long time,bool enabled){
+            // The frequent path receives validated numeric fields directly from Fix.Unwrap.
+            // No JSON conversion or reflection is needed to draw an incoming coordinate.
+            var point=msg as Fix.Sample;
+            if(point!=null){
+                if(!enabled||team==null||point.map!=team.map||point.epoch!=team.epoch)return false;
+                foreach(var m in team.members)if(m.id==point.id&&m.enabled){
+                    dots[point.id]=new Coordinate{id=point.id,x=point.x,y=point.y,z=point.z,yaw=point.yaw,age=point.age,at=time-point.age};
+                    return true;
+                }
+                return false;
+            }
             string json=Data.Json(msg);
             var args=Data.Parse(json);
             switch(args.Str("kind")){
                 case "roster":{
                     var next=new JavaScriptSerializer().Deserialize<TeamState>(json);
-                    if(next==null||next.members==null||next.members.Length>5||!Data.MapOK(next.map))return false;
+                    if(next==null||next.members==null||next.members.Length>5||!Data.MapOK(next.map)||
+                        next.members.Any(m=>m==null||m.id<1||m.id>5))return false;
                     if(team!=null&&(next.map!=team.map||next.epoch!=team.epoch))Reset();
                     team=next;
                     foreach(var id in dots.Keys.ToArray())if(!team.members.Any(m=>m.id==id&&m.enabled))dots.Remove(id);
@@ -250,8 +262,8 @@ namespace Squad {
             }
             return next;
         }
+        static readonly Color[] colors={Color.White,Color.FromArgb(255,218,112),Color.FromArgb(130,225,189),Color.FromArgb(140,201,255),Color.FromArgb(239,166,253),Color.FromArgb(255,149,125)};
         static Color ColorFor(int id,int self){
-            Color[] colors={Color.White,Color.FromArgb(255,218,112),Color.FromArgb(130,225,189),Color.FromArgb(140,201,255),Color.FromArgb(239,166,253),Color.FromArgb(255,149,125)};
             int k=id==self?1:(id==1?self:id);
             return colors[k>=0&&k<colors.Length?k:0];
         }

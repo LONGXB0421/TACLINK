@@ -21,6 +21,9 @@ namespace Squad {
             }
             return yes;
         }
+        static double[][] Rings(MapView view,string layer){
+            return view.Layers.Single(x=>x.Name==layer).Rings.Select(a=>a.SelectMany(q=>new[]{(double)q.X,q.Y}).ToArray()).ToArray();
+        }
         static void Dorms(){
             // Door centres in world coordinates, rounded to centimetres. Geographical
             // spot checks, independent from the outline drawing. See map attribution.
@@ -32,7 +35,7 @@ namespace Squad {
             };
             double[][] two={new[]{233.55,159.70},new[]{230.64,138.67},new[]{227.88,135.61},
                 new[]{231.09,159.44},new[]{230.10,134.91},new[]{225.52,138.37}};
-            var shapes=MapView.For(1).Info.lines["structure"].Select(a=>a.Select(v=>-v).ToArray()).ToArray();
+            var shapes=Rings(MapView.For(1),"structure").Select(a=>a.Select(v=>-v).ToArray()).ToArray();
             var left=shapes.Single(d=>Inside(d,230.5,147.6));var right=shapes.Single(d=>Inside(d,176.9,165.4));
             Check(left!=right&&right.Length>=12&&!Inside(right,193,154)&&Inside(right,193,176),"three-storey wing and open notch");
             Check(three.All(p=>Inside(right,p[0],p[1])&&!Inside(left,p[0],p[1])),"14 three-storey locks inside the correct dorm");
@@ -48,7 +51,7 @@ namespace Squad {
         }
         static bool Cover(int id,string layer,double x,double z){
             var view=MapView.For(id);int count=0;
-            foreach(var ring in view.Info.lines[layer])if(Inside(ring,view.X(x,z),view.Z(x,z)))count++;
+            foreach(var ring in Rings(view,layer))if(Inside(ring,view.X(x,z),view.Z(x,z)))count++;
             return (count&1)!=0;
         }
         static void Landmarks(){
@@ -113,6 +116,41 @@ namespace Squad {
                 team.Draw(g,bmp.Size,50000,map,near);
                 if(name!=null)bmp.Save(Path.Combine(Output,name+".png"),ImageFormat.Png);
             }
+        }
+        static byte[] Raster(TeamLayer t,int width,long time,bool map,bool near){
+            using(var image=new Bitmap(width,Math.Max(240,width*3/4)))
+            using(var g=Graphics.FromImage(image))
+            using(var data=new MemoryStream()){
+                t.Draw(g,image.Size,time,map,near);image.Save(data,ImageFormat.Png);
+                return data.ToArray();
+            }
+        }
+        static void CheckCache(){
+            // Compare a long-lived overlay against a cold render including all geometry.
+            // Same timestamps, different stale state, height only, panning, new viewport,
+            // zoom out, far jump, list mode, and then resuming the near view.
+            int checks=0;
+            foreach(var map in Data.Maps){
+                var live=Roster(map.id);
+                for(int pass=0;pass<11;pass++){
+                    var cold=Roster(map.id);cold.IncludeAllPaths=true;
+                    var mark=map.pts[pass>=7?map.pts.Length-1:0];
+                    double x=X(mark)+(pass==5?6:0),z=Z(mark),height=pass>=3?8:1;
+                    int w=pass==6?318:460;
+                    long now=pass==1?51987:pass==2?65000:50000;
+                    foreach(var frame in new[]{live,cold}){
+                        Add(frame,1,map.id,x,1,z,pass==4?170:5,0);
+                        Add(frame,2,map.id,x+7,height,z+18,35,pass==2?0:100);
+                        if(pass==10)frame.Remove(1);
+                    }
+                    var a=Raster(live,w,now,pass!=9,pass!=8);
+                    var b=Raster(cold,w,now,pass!=9,pass!=8);
+                    if(!a.SequenceEqual(b))throw new Exception("partial redraw changed pixels on map "+map.id+" case "+pass);
+                    cold.RoomChanged();checks++;
+                }
+                live.RoomChanged();
+            }
+            Check(checks==143,"143 fresh vs cached pixel comparisons on 13 maps");
         }
         static void DrawSamples(){
             var t=Roster(1);Render(t,272,true,true,"waiting");
@@ -186,7 +224,7 @@ namespace Squad {
                 }
             }
             Check(true,"screen projection preserves distance and rotates headings consistently for 13 maps");
-            Dorms();Landmarks();CheckLayouts();DrawSamples();MeasureOverlay();
+            Dorms();Landmarks();CheckLayouts();DrawSamples();MeasureOverlay();CheckCache();
         }
     }
 }

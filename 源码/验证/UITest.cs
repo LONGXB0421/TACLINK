@@ -523,6 +523,96 @@ namespace Squad {
         await TestCondition("$('netAdvanced').hidden&&!$('netCustom').checked&&!$('netRelayPass').value&&!$('netRelayUser').value","switching to the private invite discards temporary credentials");
         await JS("window.Peer=window.preservedPeer;delete window.routeTest;delete window.preservedPeer;$('netInvite').value=''");
     }
+    sealed class PositionFixture:IShotKey{
+        public int Count;
+        internal readonly string DirectoryName=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"fix-"+Guid.NewGuid().ToString("N"));
+        public PositionFixture(){Directory.CreateDirectory(DirectoryName);}
+        public bool Ready(out string reason){reason="";return true;}
+        public bool Press(){
+            int n=Interlocked.Increment(ref Count);
+            string name=DateTime.Now.ToString("yyyy-MM-dd'['HH-mm']'")+"_7.86, 38.06, -27.57_-0.03307, -0.13322, 0.00384, -0.99053_21.87 ("+n+").png";
+            File.WriteAllBytes(Path.Combine(DirectoryName,name),Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz0AAAAASUVORK5CYII="));
+            return true;
+        }
+    }
+    async Task VerifyRefreshVoice(IntPtr front,Func<PcmInput> audio,Func<int> streams){
+        int before=streams();var here=new PositionFixture();var there=new PositionFixture();
+        FocusForTest(front);
+        await JS("$('useEft').click()");
+        await TestCondition("!window.placement.state.general&&!$('teamTab').disabled","EFT fixture can listen for position commands");
+        await JS("$('roomBtn').click();$('netCreate').click();$('netKind').value='local';$('netKind').dispatchEvent(new Event('change'));$('netIp').value='127.0.0.1';$('netMap').value='1';$('netPassword').value='';$('netGo').click()");
+        await TestCondition("!$('netManage').hidden&&squadUI.room()?.fixRefresh","local host advertises position refresh");
+        await JS("$('netDone').click();$('teamTab').click();$('tmEnable').click()");
+        await TestCondition("squadUI.teamOpen()&&!$('tmSync').hidden&&squadUI.room().members[0].enabled","room enables receive-only before voice");
+        Check(listener==null&&uploader==null&&!reporting&&before==streams(),"no implicit voice or capture when opening positions");
+        GameKey.FixtureKey=here;
+        try{
+            using(var peer=new Peer(link.Invite,"队友甲","","",v=>{},()=>{})){
+                peer.Start();peer.SetEnabled(true);
+                var remote=new UploadSession(peer,there.DirectoryName,2,false,there,v=>{},()=>true,true,true);
+                remote.Begin();
+                try{
+                    await TestCondition("squadUI.room().members.length===2&&squadUI.room().members[1].enabled","second member consents to on-demand refresh");
+                    await JS("$('tmBound').click();$('tmRespond').click()");
+                    await TestCondition("!$('tmBound').checked&&!$('tmRespond').checked","new permission requires consent again");
+                    await JS("$('tmRespond').click();$('tmGap').value='';$('tmDemand').click();$('speechConfidence').value='25';$('tmSyncOpen').click()");
+                    await TestCondition("$('tmVoiceDlg').open&&$('tmCommand').value==='更新位置'&&$('tmVoiceOn').checked&&$('tmGap').disabled&&$('tmGap').value==='5'&&!!$('tmMic').value&&$('tmMic').value===$('micInput').value","saved mic shared, no timer in demand mode");
+                    await JS("$('tmVoiceOn').click();$('tmVoiceClose').click();$('tmRespond').click()");
+                    await TestCondition("$('tmHelp').textContent.includes('启用位置口令')&&$('tmStart').disabled","no untriggerable demand-only mode");
+                    await JS("$('tmRespond').click();$('tmSyncOpen').click();$('tmVoiceOn').click();$('tmCommand').value='红框标记';$('tmVoiceSave').click()");
+                    await TestCondition("$('tmValidation').classList.contains('error')&&$('tmValidation').textContent.includes('口令')","conflicting commands cannot be saved");
+                    await JS("$('tmCommand').value='更新位置';$('tmVoiceSave').click()");
+                    await TestCondition("$('tmValidation').textContent.includes('已保存')","save position preference without arming a device");
+                    var pref=Data.Parse(Data.Json(Preferences.Load()));
+                    Check(pref.Flag("syncVoice")&&pref.Str("syncWord")=="更新位置"&&pref.Flag("acceptRefresh")&&pref.Flag("onDemand")&&!pref.Flag("confirmed")&&listener==null,"voice preferences persist without runtime permission");
+                    await JS("$('tmTalk').click()");
+                    await TestCondition("$('tmMicStatus').textContent.includes('仅监听')&&!$('tmTalk').disabled","position-only microphone enabled via explicit click");
+                    Check(positionMic&&listener!=null&&listener.Listening&&!reporting&&streams()==before+1&&voiceLead==0,"position-only listening has one input and no pre-roll");
+                    await Snap("taclink-position-voice");
+                    if(await FeedUtterance(audio(),"更新位置吗")){
+                        await Task.Delay(180);
+                        Check(here.Count==0&&there.Count==0&&shots.Count==0,"question does not trigger either screenshot type");
+                        await FeedUtterance(audio(),"更新位置");
+                        await TestCondition("$('tmSpeechNote').textContent.includes('1 名队友')&&squadUI.renderMini().players.length===1","receive-only voice triggers only consenting remote, new sample returns");
+                        Check(here.Count==0&&there.Count==1&&uploader==null&&shots.Count==0&&recentVoiceFrames.Count==0,"requester can remain receive-only, no report or voice image");
+                    }
+                    await JS("$('tmTalk').click()");
+                    await TestCondition("$('tmMicStatus').textContent.includes('已关闭')","independent voice stops without leaving");
+                    await JS("$('tmVoiceClose').click()");
+                    await Snap("taclink-position-controls");
+                    directory=here.DirectoryName;Publish(new{kind="folder",folder=directory});
+                    await TestCondition("$('tmDir').textContent.includes('fix-')","simulated original screenshot directory selected");
+                    await JS("$('tmBound').click();$('tmStart').click()");
+                    await TestCondition("$('tmTimer').textContent==='仅按需'&&$('tmDemand').disabled&&$('tmRespond').disabled&&$('tmRoster').textContent.includes('等待更新')","demand uploader locks permissions and resets receive-only label");
+                    await JS("$('reportTab').click();$('voiceStart').checked=true;$('liveToggle').click()");
+                    await TestCondition("$('micState').textContent==='正在监听'&&$('tmMicStatus').textContent.includes('共用')","shared report and position listener active");
+                    Check(!positionMic&&streams()==before+2&&reporting&&uploader!=null&&here.Count==0,"one recognition stream for both commands");
+                    int remoteCount=there.Count;
+                    FocusForTest(IntPtr.Zero);
+                    if(await FeedUtterance(audio(),"更新位置")){
+                        await TestCondition("$('lastVoice').textContent.includes('前台')","background command suppressed");
+                        Check(here.Count==0&&there.Count==remoteCount&&shots.Count==0,"background speech cannot request a teammate shot");
+                        FocusForTest(front);
+                        await FeedUtterance(audio(),"不要更新位置");
+                        Check(here.Count==0&&there.Count==remoteCount&&shots.Count==0,"negative command with shared microphone suppressed");
+                        await FeedUtterance(audio(),"更新位置");
+                        await TestCondition("$('tmStats').textContent.includes('已发送 1 次')&&squadUI.renderMini().players.length===2&&$('tmSpeechNote').textContent.includes('1 名队友')","one utterance samples this machine and the consenting peer");
+                        Check(here.Count==1&&there.Count==remoteCount+1&&mapOverlay.Count==2&&shots.Count==0&&recentVoiceFrames.Count==0&&streams()==before+2,"two position fixes and zero image reports from a shared decoder");
+                    }
+                    FocusForTest(front);
+                    await JS("$('liveToggle').click()");
+                    await TestCondition("$('micState').textContent==='已关闭'&&squadUI.isUploading()","stopping shared voice leaves position upload running");
+                    await JS("$('teamTab').click();$('tmSyncOpen').click();$('tmTalk').click()");
+                    await TestCondition("$('tmMicStatus').textContent.includes('仅监听')","rearm dedicated position command");
+                    await JS("$('tmVoiceClose').click();$('tmEnable').click()");
+                    await TestCondition("!squadUI.teamOpen()&&!squadUI.isUploading()&&$('tmMicStatus').textContent.includes('已关闭')","disabling positions cancels dedicated listener and timer");
+                    Check(listener==null&&uploader==null&&!allow&&!reporting&&audio().Ended,"no position-only input left after master off");
+                }finally{remote.Cancel();}
+            }
+        }finally{GameKey.FixtureKey=null;}
+        await JS("$('roomBtn').click();$('netLeave').click()");
+        await TestCondition("!squadUI.room()","exit local position voice test room");
+    }
     async Task VerifyVoiceAndAim(){
         var a=new LocalMic{Id="USB-A",Name="校验耳麦",Parent=@"USB\fixture1",Form=4};
         var b=new LocalMic{Id="USB-B",Name="校验耳麦",Parent=@"USB\fixture2",Form=4};
@@ -561,6 +651,11 @@ namespace Squad {
             File.WriteAllText(Preferences.Location,Data.Json(prior));
             migrated=Data.Parse(Data.Json(Preferences.Load()));
             Check(migrated.Str("words")=="敌军出现"&&migrated.Num("offsetX")==pref.Num("offsetX")&&Data.Json(migrated["keys"])==Data.Json(pref["keys"]),"legacy custom keywords, position and key bindings preserved");
+            foreach(var k in new[]{"syncVoice","syncWord","acceptRefresh","onDemand"})prior.Remove(k);
+            prior["words"]="更新位置";
+            File.WriteAllText(Preferences.Location,Data.Json(prior));
+            migrated=Data.Parse(Data.Json(Preferences.Load()));
+            Check(migrated.Str("words")=="更新位置"&&!migrated.Flag("syncVoice")&&!migrated.Flag("onDemand"),"legacy report command keeps its old action on upgrade");
             Preferences.Save(pref);
             Check(!File.ReadAllText(Preferences.Location).Contains(a.Name)&&!File.ReadAllText(Preferences.Location).Contains(a.Id)&&starts==0,"settings omit endpoint names and raw IDs; saving never listens");
             await JS("$('voiceStart').checked=false;$('micInput').selectedIndex=0;$('micInput').dispatchEvent(new Event('change'));$('aimFire').click()");
@@ -684,6 +779,7 @@ namespace Squad {
                     Check(!File.Exists(LocalVoiceProfile.FileName),"profile really removed");
                     Check(!Data.Parse(Data.Json(Preferences.Load())).Flag("verifySpeaker"),"deleted voice verification cannot be silently re-enabled on reboot");
                 }else await JS("$('calCancel').click()");
+                await VerifyRefreshVoice(w.Handle,()=>sink,()=>starts);
             }
         }finally{MicHardware.Fixtures=null;MicHardware.TestInput=null;FocusForTest(IntPtr.Zero);}
     }
@@ -833,7 +929,7 @@ namespace Squad {
             await TestCondition("!$('emptyReport').hidden&&feed.length===0","startup shows no synthetic screenshots");
             Check(Text=="战术数据链 TACLINK","TACLINK desktop title");
             var info=FileVersionInfo.GetVersionInfo(Application.ExecutablePath);
-            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.3.0","EXE metadata credits LONGXB");
+            Check(info.CompanyName=="LONGXB"&&info.ProductName=="战术数据链 TACLINK"&&info.FileVersion=="1.3.4.0","EXE metadata credits LONGXB");
             await TestCondition("$('productName').textContent.includes('TACLINK')&&$('productName').textContent.includes('战术数据链')&&document.title==='战术数据链 TACLINK'&&document.querySelector('meta[name=author]').content==='LONGXB'","visible product branding and author");
             await Snap("main-native");
             await CheckTeamSetup();

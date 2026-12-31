@@ -25,6 +25,7 @@ namespace Squad {
         float[] expected;
         IntPtr vad;
         bool speaking,handled,overlong;
+        int refreshAt,voiceEnd;
         int cursor,count,leadSize,active,blocks;
         float lastIn,lastOut,noise=.0007f,peak;
         readonly List<float[]> examples=new List<float[]>();
@@ -63,7 +64,7 @@ namespace Squad {
             while(VoiceNative.SherpaOnnxVoiceActivityDetectorEmpty(vad)==0)VoiceNative.SherpaOnnxVoiceActivityDetectorPop(vad);
             if(++blocks%6==0)send(new VoiceEvent("meter"){Db=Db(rms)});
             if(!speaking&&talk){
-                speaking=true;handled=false;overlong=false;peak=0;active=0;
+                speaking=true;handled=false;overlong=false;peak=0;active=0;refreshAt=voiceEnd=0;
                 count=leadSize;
                 if(leadSize==Lead){
                     Array.Copy(pre,cursor,utterance,0,Lead-cursor);
@@ -76,16 +77,31 @@ namespace Squad {
                 active++;peak=Math.Max(peak,rms);
                 if(count+Block<=utterance.Length){Array.Copy(data,0,utterance,count,Block);count+=Block;}
                 else overlong=true;
-                if(!handled&&!options.Calibrating&&!overlong){
+                if(options.RefreshWord.Length!=0&&rms>Math.Max(noise*2f,peak*.065f))voiceEnd=count/16;
+                if(!handled&&!options.Calibrating&&!overlong&&refreshAt==0){
                     string phrase=kws.Accept(data,Block);
                     if(!talk&&phrase.Length==0)phrase=kws.Accept(tail,tail.Length,true);
                     if(phrase.Length>0){
-                        if(options.Words.Contains(phrase))Decide(phrase);
+                        // Coordinates wait for the end of the utterance. A trailing
+                        // question or continued speech is not a request to the team.
+                        if(phrase==options.RefreshWord)refreshAt=active;
+                        else if(options.Words.Contains(phrase))Decide(phrase);
                         else{handled=true;send(Info("miss","","易混淆语句已过滤"));}
                     }
                 }
+                // VAD may stay active in steady background noise long after the
+                // keyword has ended. An aligned last syllable and eight quiet
+                // 32 ms blocks suffice. Speaker verification still uses the full clip.
+                if(!handled&&refreshAt>0&&!overlong&&expected==null&&ClearEnding())
+                    Decide(options.RefreshWord);
                 if(!talk){
                     if(options.Calibrating)Example();
+                    else if(!handled&&refreshAt>0&&!overlong){
+                        // Keep up to three 32-ms frames for the last vowel, not an extra syllable.
+                        if(ClearEnding()||kws.LastTokenMs>=0&&voiceEnd-kws.LastTokenMs<=96&&active-refreshAt<=6)
+                            Decide(options.RefreshWord);
+                        else send(Info("miss","","位置口令后还有人声，请单独说出口令"));
+                    }
                     else if(!handled)send(Info("miss","",overlong?"连续说话过长":"未匹配口令"));
                     send(new VoiceEvent("end"));
                     speaking=false;kws.Reset();
@@ -94,6 +110,11 @@ namespace Squad {
             }
             Array.Copy(data,0,pre,cursor,Block);cursor=(cursor+Block)%Lead;leadSize=Math.Min(leadSize+Block,Lead);
             Array.Clear(data,0,data.Length);
+        }
+        bool ClearEnding(){
+            int last=kws.LastTokenMs;
+            return last>=0&&voiceEnd>0&&voiceEnd>=last-160&&voiceEnd<=last+32&&
+                count/16-Math.Max(voiceEnd,last)>=256;
         }
         VoiceEvent Info(string kind,string word,string note){
             return new VoiceEvent(kind){Word=word,Note=note,Db=Db(peak),Ms=active*32,Level=options.Strictness};
@@ -120,7 +141,7 @@ namespace Squad {
                     var rejected=Info("miss",phrase,"声纹相似度偏低");rejected.Similarity=score;send(rejected);return;
                 }
             }
-            var result=Info("hit",phrase,"口令命中");result.Similarity=score;send(result);
+            var result=Info(phrase==options.RefreshWord?"refresh":"hit",phrase,"口令命中");result.Similarity=score;send(result);
         }
         void Example(){
             if(active<5||active>126||overlong){

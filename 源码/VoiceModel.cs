@@ -9,7 +9,16 @@ using System.Text;
 namespace Squad {
     internal sealed class VoiceOptions {
         public string[] Words;
-        public string Lines,Device;
+        public string Lines,Device,RefreshWord="";
+        public const string DefaultRefresh="更新位置";
+        public static string LocationCommand(Dictionary<string,object> msg,bool required=true){
+            var word=msg.Str("syncWord",DefaultRefresh).Trim();
+            if(word.Length<4||word.Length>10||word.Any(c=>c<'一'||c>'鿿')){
+                if(!required)return DefaultRefresh;
+                throw new InvalidOperationException("位置口令请用 4 至 10 个常用汉字，例如「更新位置」。");
+            }
+            return word;
+        }
         public int Strictness;
         public bool Verify,Enroll,Calibrating;
         public static string[] Split(string raw){
@@ -23,10 +32,19 @@ namespace Squad {
         public static VoiceOptions Read(Dictionary<string,object> msg,string key,bool calibrate){
             int level=msg.Num("strictness",25);
             if(level<10||level>55||level%5!=0)throw new InvalidOperationException("请核对语音识别门槛。");
-            string[] words=Split(msg.Str("words"));
+            bool only=!calibrate&&msg.Flag("positionOnly");
+            var refresh=!calibrate&&(only||msg.Flag("syncVoice"))?LocationCommand(msg):"";
+            string[] words=only?new string[0]:Split(msg.Str("words"));
+            if(refresh.Length>0){
+                var reports=only&&!String.IsNullOrWhiteSpace(msg.Str("words"))?Split(msg.Str("words")):words;
+                Pronunciations.Separate(reports,refresh);
+            }
             var o=new VoiceOptions{Words=words,Strictness=level,Device=key,Calibrating=calibrate,
                 Verify=!calibrate&&msg.Flag("verifySpeaker"),Enroll=calibrate&&msg.Flag("enroll")};
-            o.Lines=Pronunciations.For(calibrate?words.Take(1):words);
+            o.RefreshWord=refresh;
+            IEnumerable<string> grammar=calibrate?words.Take(1):words;
+            if(refresh.Length>0)grammar=grammar.Concat(new[]{refresh});
+            o.Lines=Pronunciations.For(grammar,refresh);
             return o;
         }
     }
@@ -39,7 +57,35 @@ namespace Squad {
             }
             return table;
         });
-        public static string For(IEnumerable<string> words){
+        // A partial or homophonic match must never send a photo for a location command.
+        static string[] SoundKeys(string word){
+            return Variants(word).Select(v=>new string(v.Normalize(NormalizationForm.FormD)
+                .Where(c=>System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c)!=System.Globalization.UnicodeCategory.NonSpacingMark).ToArray())).ToArray();
+        }
+        internal static void Separate(IEnumerable<string> words,string refresh){
+            var keys=SoundKeys(refresh);
+            foreach(var word in words){
+                var other=SoundKeys(word);
+                if(other.Any(x=>keys.Any(y=>x.Contains(y)||y.Contains(x))))
+                    throw new InvalidOperationException("报点和位置口令不能相互包含或读音相同，请换一个口令。");
+            }
+        }
+        static List<string> Variants(string word){
+            var variants=new List<string>{""};
+            foreach(char ch in word){
+                string[] choices;
+                if(!dict.Value.TryGetValue(ch,out choices))throw new InvalidOperationException("口令请使用常用汉字，无法识别「"+ch+"」。");
+                bool multi="框重行乐调转落长角空藏着处更".Contains(ch)&&choices.Length>1&&variants.Count<4;
+                int n=variants.Count;
+                for(int i=0;i<n;i++){
+                    string prefix=variants[i];
+                    if(multi)variants.Add(prefix+choices[1]+" ");
+                    variants[i]=prefix+choices[0]+" ";
+                }
+            }
+            return variants;
+        }
+        public static string For(IEnumerable<string> words,string refresh=""){
             var unique=new HashSet<string>();
             var lines=new List<string>();
             // Competing phrases let the decoder prefer ordinary calls over a short
@@ -56,21 +102,16 @@ namespace Squad {
             if(spoken.Contains("看这里"))extra.AddRange(new[]{"我在这里","在这里","看那里","看着你"});
             if(spoken.Contains("红框标记"))extra.AddRange(new[]{"红框标志","红框标识","红色标记"});
             if(spoken.Contains("打红框"))extra.Add("打红光");
+            if(refresh.Length>0){
+                foreach(string before in new[]{"他说","我说","谁说","是不是","怎么","要不要","能不能","什么时候","还没","先别","没让你","还要"})
+                    extra.Add(before+refresh);
+                foreach(string after in new[]{"吗","了吗","没","了没","没有","的时候","怎么说"})
+                    extra.Add(refresh+after);
+                if(refresh==VoiceOptions.DefaultRefresh)
+                    extra.AddRange(new[]{"更新我的位置","更新一下位置","更新你的位置","最新位置","跟新位置","更新地址","敌人位置","更新坐标"});
+            }
             foreach(var word in spoken.Concat(extra)){
-                var variants=new List<string>{""};
-                foreach(char ch in word){
-                    string[] choices;
-                    if(!dict.Value.TryGetValue(ch,out choices))throw new InvalidOperationException("口令请使用常用汉字，无法识别「"+ch+"」。");
-                    // Retain common alternate readings without creating a combinatorial grammar.
-                    bool multi="框重行乐调转落长角空藏着处".Contains(ch)&&choices.Length>1&&variants.Count<4;
-                    int n=variants.Count;
-                    for(int i=0;i<n;i++){
-                        string prefix=variants[i];
-                        if(multi)variants.Add(prefix+choices[1]+" ");
-                        variants[i]=prefix+choices[0]+" ";
-                    }
-                }
-                foreach(string pronunciation in variants)if(unique.Add(pronunciation))lines.Add(pronunciation+"@"+word);
+                foreach(string pronunciation in Variants(word))if(unique.Add(pronunciation))lines.Add(pronunciation+"@"+word);
             }
             return String.Join("\n",lines)+"\n";
         }
@@ -127,6 +168,7 @@ namespace Squad {
     internal sealed class WordSpotter:IDisposable {
         IntPtr decoder,stream;
         public int FirstTokenMs{get;private set;}
+        public int LastTokenMs{get;private set;}
         public WordSpotter(string dir,string commands,int level){
             decoder=VoiceNative.CreateKws(Path.Combine(dir,"encoder.onnx"),Path.Combine(dir,"decoder.onnx"),
                 Path.Combine(dir,"joiner.onnx"),Path.Combine(dir,"tokens.txt"),commands,level/100f);
@@ -136,15 +178,15 @@ namespace Squad {
             stream=IntPtr.Zero;
         }
         public string Accept(float[] x,int n,bool end=false){
-            FirstTokenMs=-1;
+            FirstTokenMs=LastTokenMs=-1;
             if(stream==IntPtr.Zero)stream=VoiceNative.Check(VoiceNative.SherpaOnnxCreateKeywordStream(decoder));
             if(n>0)VoiceNative.SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,x,n);
             if(end)VoiceNative.SherpaOnnxOnlineStreamInputFinished(stream);
             while(VoiceNative.SherpaOnnxIsKeywordStreamReady(decoder,stream)!=0){
                 VoiceNative.SherpaOnnxDecodeKeywordStream(decoder,stream);
-                int offset;
-                var result=VoiceNative.Read(decoder,stream,out offset);
-                if(!String.IsNullOrEmpty(result)){FirstTokenMs=offset;return result;}
+                int offset,last;
+                var result=VoiceNative.Read(decoder,stream,out offset,out last);
+                if(!String.IsNullOrEmpty(result)){FirstTokenMs=offset;LastTokenMs=last;return result;}
             }
             return "";
         }

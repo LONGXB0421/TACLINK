@@ -38,6 +38,10 @@ namespace Squad {
                 peer.OnReceipt=(id,n)=>{if(id==40&&n==1)Interlocked.Increment(ref receipt);};
                 peer.Start();peer.SetReporting(true);peer.SetEnabled(true);
                 Wait(()=>image==1&&peer.Detail,"guest image");
+#if REFRESH_TEST
+                if(peer.SupportsRefresh||peer.RequestRefresh()||peer.WatchRefresh(()=>{},peer.Map,peer.Epoch)!=0)
+                    throw new Exception("old host must not receive refresh commands");
+#endif
                 if(!peer.Report(Image(40)))throw new Exception("guest send");
                 Wait(()=>receipt==1,"guest receipt");
                 if(!peer.Offer(new Fix{X=7.86,Y=38.06,Z=-27.57},2,1,10,false,()=>true))throw new Exception("guest position");
@@ -47,10 +51,16 @@ namespace Squad {
         }
         static int Host(string other){
             int ready=0,image=0,receipt=0,position=0;
+#if REFRESH_TEST
+            int remoteListeners=-1;
+#endif
             using(var room=new RoomHost("127.0.0.1","Mixed",2,"local"))
             using(var peer=new Peer(room.Invite,"A","",room.HostToken,v=>{
                 var msg=Data.Parse(Data.Json(v));
                 if(msg.Str("kind")=="point"&&msg.Num("id")==2&&msg.Num("bytes")==14)Interlocked.Increment(ref position);
+#if REFRESH_TEST
+                if(msg.Str("kind")=="fixReceipt")Interlocked.Exchange(ref remoteListeners,msg.Num("count"));
+#endif
                 if(msg.Str("kind")=="roster"){
                     var members=(System.Collections.ArrayList)msg["members"];
                     if(members.Cast<Dictionary<string,object>>().Any(m=>m.Num("id")==2&&m.Flag("enabled")&&m.Flag("reports")))
@@ -68,6 +78,10 @@ namespace Squad {
                     try{
                         child.StandardInput.WriteLine(room.Invite);child.StandardInput.Close();
                         Wait(()=>ready==1&&peer.Detail,"two members ready");
+#if REFRESH_TEST
+                        if(!peer.SupportsRefresh||!peer.RequestRefresh())throw new Exception("new host refresh");
+                        Wait(()=>remoteListeners==0,"old guest ignored for refresh");
+#endif
                         if(!peer.Report(Image(30)))throw new Exception("host send");
                         Wait(()=>receipt==1&&image==1&&position==1,"host photo and point");
                         if(!peer.Report(ReportPacket.Undo(30)))throw new Exception("host undo");
@@ -85,7 +99,7 @@ namespace Squad {
             try{
                 if(args.Length!=1)return 2;
                 if(args[0]=="--guest")return Guest();
-                if(args[0]!="v1.3.2.exe"&&args[0]!="v1.3.3.exe")return 2;
+                if(args[0]!="v1.3.3.exe"&&args[0]!="v1.3.4.exe")return 2;
                 return Host(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,args[0]));
             }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         }

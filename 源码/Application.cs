@@ -109,7 +109,7 @@ namespace Squad {
                 switch(op){
                     case "ready":{
                         var prefs=Preferences.Load();
-                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.3",folder=directory,preferences=prefs,nickname=Preferences.Nickname()});
+                        Publish(new{kind="bootstrap",addresses=Net.Addresses(),version="1.3.4",folder=directory,preferences=prefs,nickname=Preferences.Nickname()});
                         DescribeTarget("");PreparedWords.Prepare(prefs,listener!=null);break;
                     }
                     // A read-only request for one local chart. No file paths or room messages.
@@ -184,7 +184,7 @@ namespace Squad {
                         int gap=msg.Num("interval"),key=msg.Num("key");
                         if(key<1||key>12||gap<2||gap>120)throw new InvalidOperationException("请核对专用键和上传间隔");
                         if(style.Codes.Values.Contains(key+111))throw new InvalidOperationException("专用键与对局报点按键冲突");
-                        positionKey=key;BeginUploads(gap,key,msg.Flag("heading"));break;
+                        positionKey=key;BeginUploads(gap,key,msg.Flag("heading"),msg.Flag("acceptRefresh"),msg.Flag("onDemand"));break;
                     case "stop":StopUploads(true);break;
                     case "checkName":
                         Fix f;
@@ -264,26 +264,26 @@ namespace Squad {
                 }
             });
         }
-        void BeginUploads(int interval,int key,bool heading){
-            if(uploader!=null)throw new InvalidOperationException("自动上传已开启");
+        void BeginUploads(int interval,int key,bool heading,bool acceptRefresh,bool onDemand){
+            if(uploader!=null)throw new InvalidOperationException("位置上传已开启");
             int g=generation;
             UploadSession session=null;
             session=new UploadSession(link,directory,interval,heading,new GameKey(key),value=>Post(()=>{
                 if(g!=generation||uploader!=session)return;
                 var data=Data.Parse(Data.Json(value));
-                if(!data.Flag("running")){uploader=null;if(link!=null){mapOverlay.Remove(link.Id);refresh=true;link.Withdraw();}}
+                if(!data.Flag("running")){uploader=null;if(link!=null){mapOverlay.Remove(link.Id);nextTeamPaint=0;link.Withdraw();}}
                 Publish(value);
-            }),()=>!ending&&uploader==session&&generation==g);
+            }),()=>!ending&&uploader==session&&generation==g,acceptRefresh,onDemand);
             uploader=session;
-            Publish(new{kind="timer",running=true,info="等待游戏前台 · "+interval+" 秒一次",sent=0,cleaned=0,bytes=0});
+            Publish(new{kind="timer",running=true,info=onDemand?"等待刷新请求 · 不定时截图":"等待游戏前台 · "+interval+" 秒一次",sent=0,cleaned=0,bytes=0});
             session.Begin();
         }
         void StopUploads(bool withdraw){
             UploadSession old=uploader;uploader=null;
             if(old!=null)old.Cancel();
-            if(link!=null){mapOverlay.Remove(link.Id);refresh=true;}
+            if(link!=null){mapOverlay.Remove(link.Id);nextTeamPaint=0;}
             if(withdraw&&link!=null&&link.Connected)link.Withdraw();
-            Publish(new{kind="timer",running=false,info="自动上传已关闭"});
+            Publish(new{kind="timer",running=false,info="位置上传已关闭"});
         }
         void Disconnect(){
             generation++;joining=false;StopUploads(false);SetReports(false);if(listener!=null)StopListening();mapOverlay.RoomChanged();ResetTeamWindow();

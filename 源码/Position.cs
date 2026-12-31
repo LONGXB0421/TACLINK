@@ -38,7 +38,6 @@ namespace Squad {
             public double[] frame{get;set;}
             public double[] grid{get;set;}
             public object[][] pts{get;set;}
-            public Dictionary<string,double[][]> lines{get;set;}
         }
         public static readonly MapRecord[] Maps=new JavaScriptSerializer().Deserialize<MapRecord[]>(Resource("maps"));
         public static bool MapOK(int id){return id>0&&id<=Maps.Length&&Maps[id-1].id==id;}
@@ -103,8 +102,15 @@ namespace Squad {
                 &&Data.Fits(map,V(v,4),V(v,8))&&U(v,10)<=6000&&(v.Length==14||U(v,14)<36000);
         }
         public static int Sequence(byte[] v){return U(v,12);}
-        public static object Unwrap(byte[] v){
-            return new{kind="point",id=(int)v[1],map=(int)v[2],epoch=(int)v[3],x=V(v,4),y=V(v,6),z=V(v,8),
+        // This DTO is also passed directly to the overlay. Keep the JS wire keys unchanged.
+        internal sealed class Sample{
+            public string kind="point";
+            public int id,map,epoch,age,bytes;
+            public double x,y,z;
+            public double? yaw;
+        }
+        public static Sample Unwrap(byte[] v){
+            return new Sample{id=(int)v[1],map=(int)v[2],epoch=(int)v[3],x=V(v,4),y=V(v,6),z=V(v,8),
                 yaw=v.Length==16?(double?)(U(v,14)/100d):null,age=U(v,10),bytes=v.Length};
         }
     }

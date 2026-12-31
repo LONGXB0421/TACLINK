@@ -10,7 +10,7 @@ namespace Squad{
     static void Check(bool ok,string what){
         if(!ok)throw new Exception(what);Console.WriteLine("PASS "+what);
     }
-    [STAThread] static void Main(){
+    [STAThread] static void Main(string[] args){
         Console.OutputEncoding=Encoding.UTF8;
         Check(MicHardware.Allowed(true,4,"麦克风阵列",@"INTELAUDIO\TEST"),"识别内置麦克风");
         Check(MicHardware.Allowed(true,5,"Headset",@"BTHHFENUM\TEST"),"识别耳机录音端点");
@@ -39,6 +39,12 @@ namespace Squad{
             var installed=synth.GetInstalledVoices().Where(x=>x.Enabled&&x.VoiceInfo.Culture.Name=="zh-CN").ToList();
             if(installed.Count==0){Console.WriteLine("SKIP no zh-CN TTS for test audio");return;}
             synth.SelectVoice((installed.FirstOrDefault(v=>v.VoiceInfo.Name=="Microsoft Huihui Desktop")??installed.First()).VoiceInfo.Name);
+            try{
+                if(!args.Contains("--noise-only"))RefreshWords(synth,a.Key);
+                RefreshInNoise(synth,a.Key);
+            }
+            catch(Exception e){Console.WriteLine("FAIL "+e.Message);Environment.ExitCode=1;return;}
+            if(args.Contains("--refresh-only")||args.Contains("--noise-only"))return;
             foreach(string phrase in new[]{"报点，看这里","红框标记"}){
                 int positives=0,wrong=0;
                 var options=Config(a.Key,phrase,false,false);
@@ -95,6 +101,97 @@ namespace Squad{
         bool invalid=false;
         try{Config(a.Key,"one,@#bad",false,false);}catch(InvalidOperationException){invalid=true;}
         Check(invalid,"在调用原生模型之前拦截无效口令");
+    }
+    static VoiceOptions RefreshConfig(string key,string trigger="更新位置",bool only=false,string reports="红框标记"){
+        return VoiceOptions.Read(new System.Collections.Generic.Dictionary<string,object>{
+            {"words",reports},{"strictness",25},{"syncVoice",true},{"syncWord",trigger},{"positionOnly",only}},key,false);
+    }
+    static void RefreshWords(SpeechSynthesizer synth,string key){
+        foreach(var word in new[]{"更新位置","位置","更新位置一下","更新为止"}){
+            bool rejected=false;
+            try{RefreshConfig(key,"更新位置",false,word);}catch(InvalidOperationException){rejected=true;}
+            Check(rejected,"语音指令不能与报点口令重叠或同音 "+word);
+        }
+        var simple=RefreshConfig(key);
+        Check(simple.Lines.Contains("g ēng x īn w èi zh ì @更新位置"),"更新位置使用普通话读音");
+        int correct=0,expected=0,wrong=0,other=0;
+        long ticks=0;double seconds=0;
+        foreach(var config in new[]{simple,RefreshConfig(key,"同步位置",true),RefreshConfig(key,"刷新坐标",false,"报点，看这里")}){
+            string got="",note="";
+            using(var engine=new VoiceEngine(config,ev=>{
+                if(ev.Kind=="refresh"||ev.Kind=="hit")got+=ev.Kind+":"+ev.Word;
+                if(ev.Kind=="miss")note=ev.Note;
+            })){
+                string w=config.RefreshWord;
+                var negatives=new[]{"别"+w,"不要"+w,"不用"+w,"谁说"+w,"他说"+w,"还没"+w,"先别"+w,
+                    "我没让你"+w,"怎么"+w,"要不要"+w,w+"吗",w+"了吗",w+"了没","敌人位置","我的位置","我在这里","更新一下位置","更新地址"};
+                var tests=new[]{w,"红框标记"}.Concat(negatives).Concat(config.Words).Concat(new[]{w}).Distinct().ToList();
+                tests.Add(w);
+                foreach(int rate in new[]{-2,0,3}){
+                    synth.Rate=rate;
+                    foreach(var line in tests){
+                        string target=line==w?"refresh:"+w:config.Words.Contains(line)?"hit:"+line:"";
+                        got=note="";var audio=Speak(synth,line);
+                        long start=System.Diagnostics.Stopwatch.GetTimestamp();
+                        Feed(engine,audio);
+                        ticks+=System.Diagnostics.Stopwatch.GetTimestamp()-start;
+                        seconds+=(audio.Length+34816)/32000.0;
+                        if(target.Length>0){expected++;if(target==got)correct++;}
+                        else{other++;if(got.Length>0)wrong++;}
+                        if(target!=got)Console.WriteLine("MISMATCH "+w+" "+rate+" "+line+" expected="+target+" got="+got+" "+note);
+                    }
+                }
+            }
+        }
+        synth.Rate=0;
+        Console.WriteLine("METRIC sync-voice correct="+correct+"/"+expected+" false="+wrong+"/"+other+
+            " audio-s="+seconds.ToString("F1")+" inference-s="+(ticks/(double)System.Diagnostics.Stopwatch.Frequency).ToString("F2"));
+        Check(wrong==0&&correct==expected,"单独说位置口令只刷新坐标，报点口令只发图，否定、转述和问句均不触发");
+    }
+    static void RefreshInNoise(SpeechSynthesizer synth,string key){
+        var chatter=new[]{"我去车库","前面有人","等等我","在我这个位置","敌人在哪个位置","往左边一点","新位置","位置没更新",
+            "标一下位置","不要再更新位置","你更新位置了吗","先不更新位置","等一会再更新位置","还没更新位置","我说更新位置","更新位置没有","更新位置吗","更新位置怎么说"};
+        int wanted=0,wrong=0,total=0,cursor=0,received=0;
+        string match="";
+        var offsets=new System.Collections.Generic.List<int>();
+        var rng=new Random(867);
+        using(var engine=new VoiceEngine(RefreshConfig(key),ev=>{
+            if(ev.Kind=="refresh"||ev.Kind=="hit"){match+=ev.Kind;received=cursor;}
+        })){
+            foreach(int rate in new[]{-3,1,4}){
+                synth.Rate=rate;
+                foreach(var phrase in new[]{"更新位置"}.Concat(chatter).Concat(new[]{"红框标记","更新位置"})){
+                    var voice=Speak(synth,phrase);
+                    var energies=new double[(voice.Length+1023)/1024];
+                    for(int j=0;j<voice.Length;j+=2){
+                        double x=BitConverter.ToInt16(voice,j);
+                        energies[j/1024]+=x*x;
+                    }
+                    // Noise runs through the leading/trailing silence too. Reference the last
+                    // clean 32 ms block with RMS above 6.5% of the phrase peak block.
+                    double threshold=energies.Max()*.065*.065;
+                    int end=Array.FindLastIndex(energies,x=>x>threshold)+1;
+                    double peak=Math.Sqrt(6*energies.Sum()/voice.Length)*Math.Pow(10,-16/20.0);
+                    var block=new float[512];match="";received=0;
+                    for(int i=-10;i<energies.Length+24;i++){
+                        cursor=i+1;
+                        for(int k=0;k<block.Length;k++){
+                            int off=i*1024+2*k;
+                            double val=off>=0&&off+1<voice.Length?BitConverter.ToInt16(voice,off):0;
+                            block[k]=(float)(Math.Max(-32768,Math.Min(32767,val+peak*(rng.NextDouble()*2-1)))/32768);
+                        }
+                        engine.Accept(block);
+                    }
+                    string expected=phrase=="更新位置"?"refresh":phrase=="红框标记"?"hit":"";
+                    if(match!=expected)Console.WriteLine("DIAG noisy phrase "+phrase+" rate="+rate+" got="+match);
+                    if(expected==""){total++;if(match!="")wrong++;}
+                    else if(match==expected){wanted++;if(match=="refresh")offsets.Add((received-end)*32);}
+                }
+            }
+        }
+        synth.Rate=0;
+        Console.WriteLine("METRIC sync-noise snr=16dB correct="+wanted+"/9 false="+wrong+"/"+total+" end-to-refresh-ms="+String.Join(",",offsets));
+        Check(wanted==9&&wrong==0&&total==54,"持续噪声下位置口令与报点口令分别响应，干扰句不触发");
     }
     static void CommandContext(SpeechSynthesizer synth,string key,bool extra){
         int errors=0,total=0,hits=0,positives=0;

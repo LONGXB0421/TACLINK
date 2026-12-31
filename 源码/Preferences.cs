@@ -55,7 +55,15 @@ namespace Squad {
                 throw new InvalidOperationException("语音设置无效，请重新选择麦克风和口令门槛。");
             object raw;
             string words=obj.Str("words");
+            bool syncVoice=!obj.ContainsKey("syncVoice")||obj.Flag("syncVoice");
+            string syncWord=VoiceOptions.LocationCommand(obj,syncVoice);
             if(!obj.ContainsKey("strictness")&&words=="报点，看这里")words="红框标记";
+            // Avoid loading the pronunciation dictionary at normal cold startup. During a
+            // legacy upgrade never silently reassign the user's existing image command.
+            if(syncVoice&&!obj.ContainsKey("syncWord")&&words!="红框标记"){
+                try{Pronunciations.Separate(VoiceOptions.Split(words),syncWord);}
+                catch(InvalidOperationException){syncVoice=false;}
+            }
             if(!obj.TryGetValue("keys",out raw)||words.Length>80||gap<2||gap>120||key<1||key>12||
                 !new[]{"br","bl","tr","tl","free"}.Contains(v.Corner)||!new[]{"always","peek","off"}.Contains(v.Stamp))
                 throw new InvalidOperationException("请检查按键、上传间隔和语音设置");
@@ -69,6 +77,7 @@ namespace Squad {
             if(keys.Values.Contains("F"+key))throw new InvalidOperationException("报点和定位不能用同一个按键");
             return new{opacity=v.Opacity,size=v.Size,frame=v.Frame,duration=v.Duration,stamp=v.Stamp,corner=v.Corner,offsetX=v.OffsetX,offsetY=v.OffsetY,minimap=v.MiniMap,interval=gap,key=key,
                 teamHold=v.TeamHold,teamNear=v.TeamNear,teamSize=v.TeamSize,teamOpacity=v.TeamOpacity,teamCorner=v.TeamCorner,teamX=v.TeamX,teamY=v.TeamY,
+                syncWord=syncWord,syncVoice=syncVoice,onDemand=obj.Flag("onDemand"),acceptRefresh=!obj.ContainsKey("acceptRefresh")||obj.Flag("acceptRefresh"),
                 strictness=level,words=words,keys=keys,deviceKey=device,aimFire=v.AimFire,voiceLead=lead,detail=v.Detail,
                 voiceStart=obj.Flag("voiceStart")&&device.Length==64,verifySpeaker=obj.Flag("verifySpeaker")&&device.Length==64};
         }
@@ -93,6 +102,11 @@ namespace Squad {
                 VoiceOptions.Read(input,input.Str("deviceKey"),false);
             }
             var value=Filter(input);
+            if(!input.Flag("voiceStart")&&input.Flag("syncVoice")){
+                string reports=input.Str("words");
+                Pronunciations.Separate(String.IsNullOrWhiteSpace(reports)?new string[0]:VoiceOptions.Split(reports),
+                    VoiceOptions.LocationCommand(input));
+            }
             Directory.CreateDirectory(Folder);
             if((File.GetAttributes(Folder)&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("无法使用链接目录保存设置");
             WriteSetting(Location,Data.Json(value));
